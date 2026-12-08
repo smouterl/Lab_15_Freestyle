@@ -16,6 +16,8 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 #include <unistd.h>
+#include <ncurses.h>
+
 // define some constants 
 #define MAX 256
 #define SERVER_HOST "localhost"
