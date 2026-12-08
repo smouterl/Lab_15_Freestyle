@@ -1,5 +1,7 @@
 #include <ncurses.h>
 
+#define NUM_ITEMS 4
+
 int main() {
     initscr();
     cbreak();
@@ -7,26 +9,34 @@ int main() {
     keypad(stdscr, TRUE);
     curs_set(0);
 
-    int max_y, max_x;
-    getmaxyx(stdscr, max_y, max_x);
-
-    int y = max_y / 2;
-    int x = max_x / 2;
-    int is_on = 1; // 1 = blinking light box ON, 0 = OFF
+    const char *options[NUM_ITEMS] = {
+        "Enable Wi-Fi",
+        "Auto-Update",
+        "Dark Mode",
+        "Notifications"
+    };
+    int checked[NUM_ITEMS] = {0, 0, 0, 0}; // 0 = unchecked, 1 = checked
+    int highlight = 0;                     // Currently hovered option
     int ch;
 
     while (1) {
         clear();
-        mvprintw(0, 0, "Arrows: move | Enter: toggle light box | 'q': quit");
+        mvprintw(1, 2, "Up/Down: navigate | Enter: toggle box | 'q': quit");
 
-        if (is_on) {
-            // A_REVERSE creates a solid filled block; A_BLINK makes it flash
-            attron(A_REVERSE | A_BLINK);
-            mvaddch(y, x, ' ');
-            attroff(A_REVERSE | A_BLINK);
-        } else {
-            // Draw an unlit box outline when toggled off
-            mvaddch(y, x, ACS_BULLET); // Or use 'o' / '#'
+        for (int i = 0; i < NUM_ITEMS; i++) {
+            int row = i + 3;
+
+            // Highlight the currently selected row
+            if (i == highlight) {
+                attron(A_REVERSE);
+            }
+
+            // Draw the selection box [X] or [ ] with the label
+            mvprintw(row, 4, "[%c] %s", checked[i] ? 'X' : ' ', options[i]);
+
+            if (i == highlight) {
+                attroff(A_REVERSE);
+            }
         }
 
         refresh();
@@ -38,21 +48,15 @@ int main() {
 
         switch (ch) {
             case KEY_UP:
-                if (y > 1) y--;
+                highlight = (highlight - 1 + NUM_ITEMS) % NUM_ITEMS; // Wrap to bottom
                 break;
             case KEY_DOWN:
-                if (y < max_y - 1) y++;
-                break;
-            case KEY_LEFT:
-                if (x > 0) x--;
-                break;
-            case KEY_RIGHT:
-                if (x < max_x - 1) x++;
+                highlight = (highlight + 1) % NUM_ITEMS;             // Wrap to top
                 break;
             case '\n':
             case '\r':
             case KEY_ENTER:
-                is_on = !is_on; // Toggle between on and off
+                checked[highlight] = !checked[highlight];            // Toggle checkbox
                 break;
         }
     }
