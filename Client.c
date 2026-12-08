@@ -31,20 +31,32 @@ int sock, r;
 
 int client_init();
 
-int main (void)
-{
+int main (void) {
+
   int n, number, k;
   char line[MAX], *bank;
   char accountnumber[MAX] = {0};
+
+  initscr();              // Start curses mode
+  cbreak();               // Disable line buffering (read keys immediately)
+  noecho();               // Don't print user keystrokes to the screen
+  keypad(stdscr, TRUE);   // Enable arrow keys and function keys
+  curs_set(0);            // Hide the blinking cursor
+
   client_init();
 
-   printf("Enter account number: ");
-    fgets(accountnumber, sizeof(accountnumber), stdin);
-    accountnumber[strlen(accountnumber)-1] = 0; //remove the \n
-    k = write(sock, accountnumber, MAX); 
+  mvprintw(2, 4, "Username: "); // Move to (y=2, x=4) and print
+  mvprintw(2, 4, "Password: ");
+  // 3. Push buffer changes to the visible terminal
+  refresh();
+  getch();
 
-  do
-  {
+  printf("Enter account number: ");
+  fgets(accountnumber, sizeof(accountnumber), stdin);
+  accountnumber[strlen(accountnumber)-1] = 0; //remove the \n
+  k = write(sock, accountnumber, MAX); 
+
+  do {
     printf("Enter command (withdraw <amount>, deposit <amount>, balance, exit): ");
     bzero(line, MAX);
     fgets(line, MAX, stdin);
@@ -61,7 +73,9 @@ int main (void)
     printf("%s\n", line);
 
   } while (1);
+
   close(sock);
+  endwin();
   return 0;
 }
 
