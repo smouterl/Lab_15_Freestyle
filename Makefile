@@ -10,6 +10,8 @@ Server: Server.c
 Client: Client.c
 	$(CC) $(CFLAGSC) -o Client Client.c
 
+ncurses: Client.c
+	$(CC) $(CFLAGSC) -o Client Client.c
 .PHONY: all clean
 
 clean:

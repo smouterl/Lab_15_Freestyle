@@ -1,26 +1,59 @@
 #include <ncurses.h>
 
- //gcc ncursesTest.c -o ncursesTest -lncurses
-
-
 int main() {
-    // 1. Initialize ncurses and set up terminal modes
-    initscr();              // Start curses mode
-    cbreak();               // Disable line buffering (read keys immediately)
-    noecho();               // Don't print user keystrokes to the screen
-    keypad(stdscr, TRUE);   // Enable arrow keys and function keys
-    curs_set(0);            // Hide the blinking cursor
+    initscr();
+    cbreak();
+    noecho();
+    keypad(stdscr, TRUE);   // Required so arrow keys aren't read as raw escape codes
+    curs_set(0);
 
-    // 2. Draw to the screen buffer
-    mvprintw(2, 4, "Hello, ncurses! Press any key to exit..."); // Move to (y=2, x=4) and print
-    
-    // 3. Push buffer changes to the visible terminal
-    refresh();
+    int max_y, max_x;
+    getmaxyx(stdscr, max_y, max_x); // Get terminal dimensions
 
-    // 4. Wait for user input
-    getch();
+    // Start in the center of the screen
+    int y = max_y / 2;
+    int x = max_x / 2;
+    int ch; // Must be 'int' because arrow key codes exceed 255
 
-    // 5. Restore normal terminal settings and clean up memory
+    while (1) {
+        clear();
+        mvprintw(0, 0, "Use arrow keys to move. Press 'q' to quit.");
+        mvaddch(y, x, '@'); // Draw the player character
+        refresh();
+
+        ch = getch();
+        if (ch == 'q' || ch == 'Q') {
+            break;
+        }
+
+        switch (ch) {
+            case KEY_UP:
+                if (y > 1) y--;           // Keep below the instruction line
+                break;
+            case KEY_DOWN:
+                if (y < max_y - 1) y++;
+                break;
+            case KEY_LEFT:
+                if (x > 0) x--;
+                break;
+            case KEY_RIGHT:
+                if (x < max_x - 1) x++;
+
+                switch (ch) {
+            case KEY_UP:
+            // Handle up
+            break;
+            case '\n':
+            case '\r':
+            case KEY_ENTER:
+         mvprintw(2, 0, "Enter key pressed!");
+        break;
+}
+
+                break;
+        }
+    }
+
     endwin();
     return 0;
 }
