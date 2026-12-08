@@ -1,5 +1,8 @@
 #include <ncurses.h>
 
+ //gcc ncursesTest.c -o ncursesTest -lncurses
+
+
 int main() {
     // 1. Initialize ncurses and set up terminal modes
     initscr();              // Start curses mode
