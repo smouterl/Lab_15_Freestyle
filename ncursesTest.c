@@ -4,21 +4,31 @@ int main() {
     initscr();
     cbreak();
     noecho();
-    keypad(stdscr, TRUE);   // Required so arrow keys aren't read as raw escape codes
+    keypad(stdscr, TRUE);
     curs_set(0);
 
     int max_y, max_x;
-    getmaxyx(stdscr, max_y, max_x); // Get terminal dimensions
+    getmaxyx(stdscr, max_y, max_x);
 
-    // Start in the center of the screen
     int y = max_y / 2;
     int x = max_x / 2;
-    int ch; // Must be 'int' because arrow key codes exceed 255
+    int is_on = 1; // 1 = blinking light box ON, 0 = OFF
+    int ch;
 
     while (1) {
         clear();
-        mvprintw(0, 0, "Use arrow keys to move. Press 'q' to quit.");
-        mvaddch(y, x, '@'); // Draw the player character
+        mvprintw(0, 0, "Arrows: move | Enter: toggle light box | 'q': quit");
+
+        if (is_on) {
+            // A_REVERSE creates a solid filled block; A_BLINK makes it flash
+            attron(A_REVERSE | A_BLINK);
+            mvaddch(y, x, ' ');
+            attroff(A_REVERSE | A_BLINK);
+        } else {
+            // Draw an unlit box outline when toggled off
+            mvaddch(y, x, ACS_BULLET); // Or use 'o' / '#'
+        }
+
         refresh();
 
         ch = getch();
@@ -28,7 +38,7 @@ int main() {
 
         switch (ch) {
             case KEY_UP:
-                if (y > 1) y--;           // Keep below the instruction line
+                if (y > 1) y--;
                 break;
             case KEY_DOWN:
                 if (y < max_y - 1) y++;
@@ -38,18 +48,11 @@ int main() {
                 break;
             case KEY_RIGHT:
                 if (x < max_x - 1) x++;
-
-                switch (ch) {
-            case KEY_UP:
-            // Handle up
-            break;
+                break;
             case '\n':
             case '\r':
             case KEY_ENTER:
-         mvprintw(2, 0, "Enter key pressed!");
-        break;
-}
-
+                is_on = !is_on; // Toggle between on and off
                 break;
         }
     }
