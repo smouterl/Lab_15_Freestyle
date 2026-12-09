@@ -15,11 +15,6 @@
 #define MAX_ACCOUNTS 10
 #define MAX_TRNASACTION_HISTORY 256
 
-void account_menu(const char *account_name, double *balance);
-int login_screen(char *logged_in_user, int max_user_len);
-void get_masked_password(WINDOW *win, int y, int x, char *buf, int max_len);
-
-
 typedef struct {
     char *username[MAX];
     char *password[MAX];
@@ -29,15 +24,31 @@ typedef struct {
     int account_capacity;
 } Account_data;
 
+void account_menu(const char *account_name, double *balance);
+int login_screen(char *logged_in_user, int max_user_len);
+void get_masked_password(WINDOW *win, int y, int x, char *buf, int max_len);
+int resize_accounts(Account_data *account);
+
 
 int main() {
-    initscr();
-    cbreak();
-    noecho();
-    keypad(stdscr, TRUE);
-    curs_set(0);
 
-    Account_data account;
+    Account_data account = {0};
+
+    account.account_capacity = MAX_ACCOUNTS;
+
+    account.accounts = calloc(account.account_capacity,
+                          sizeof(*account.accounts));
+
+    account.transactions = calloc(account.account_capacity,
+                              sizeof(*account.transactions));
+
+    if (account.accounts == NULL || account.transactions == NULL) {
+        free(account.accounts);
+        free(account.transactions);
+        endwin();
+        return 1;
+    }
+    
     *account.username = "admin";
     *account.password = "1234";
     account.accounts[0][0] = "checking";
@@ -55,6 +66,13 @@ int main() {
     account.transactions[1][2] = "withdraw";
     account.transactions[1][3] = "1.00";
     
+    printf("temp\n");
+
+    initscr();
+    cbreak();
+    noecho();
+    keypad(stdscr, TRUE);
+    curs_set(0);
 
     // Show login window BEFORE anything else
     char username_input[32];
@@ -94,11 +112,17 @@ int main() {
         
         refresh();
 
+        
         if(highlight < account.account_count){
             int num_transactions = sizeof(account.transactions[0]) /
                        sizeof(account.transactions[0][0]);
             
             for(int i = 0; i < num_transactions; i+=2){
+
+                if (account.transactions[highlight][i] == NULL ||
+                    account.transactions[highlight][i + 1] == NULL) {
+                break;
+                }
                 mvprintw(i+accounts_offset+1, 50, "%s : %s", account.transactions[highlight][i], account.transactions[highlight][i+1]);
             }
         }
