@@ -11,8 +11,6 @@
 #include <ncurses.h>
 #include <errno.h>
 
-#define NUM_ITEMS 3
-
 #define MAX 256
 #define MAX_ACCOUNTS 10
 #define MAX_TRNASACTION_HISTORY 256
@@ -50,7 +48,7 @@ int main() {
 
     // Show login window BEFORE anything else
     char username_input[32];
-    login_screen(username_input, sizeof(username_input));
+    //login_screen(username_input, sizeof(username_input));
 
     int highlight = 0;
     double savings_balance = 100.00;
@@ -60,36 +58,44 @@ int main() {
     while (1) {
         clear();
         attroff(A_REVERSE);
-        mvprintw(0, 2, "User: %s", *(account.username));
+        mvprintw(0, 2, "User: %s", *account.username);
         
         for(int i = 0; i < account.account_count; i++) {
-            if(highlight == i+1){
+            if(highlight == i){
                 attron(A_REVERSE);
             } else {
                 attroff(A_REVERSE);
             }
             //print account name
             mvprintw(i+1, 2, "%s : ", account.accounts[i][0]);
-            if(highlight == i+1){
+            if(highlight == i){
                 attron(A_REVERSE);
             } else {
                 attroff(A_REVERSE);
             }
             // print account balence
             mvprintw(i+1, sizeof(account.accounts[i][0])+10, "$%s", account.accounts[i][1]);
+        }
+        
+        if(highlight == account.account_count){
+            attron(A_REVERSE);
+        } else {
             attroff(A_REVERSE);
         }
+        mvprintw(account.account_count+1, 2, "Exit");
+        
+        attroff(A_REVERSE);
+        mvprintw(account.account_count+5, 2, "Use Up/Down arrows and press Enter.");
 
-        mvprintw(8, 2, "Use Up/Down arrows and press Enter.");
         refresh();
 
         ch = getch();
         switch (ch) {
             case KEY_UP:
-                highlight = (highlight - 1 + NUM_ITEMS) % NUM_ITEMS;
+                highlight = (highlight - 1) % (account.account_count+1);
                 break;
             case KEY_DOWN:
-                highlight = (highlight + 1) % NUM_ITEMS;
+                highlight = (highlight + 1) % (account.account_count+1);
                 break;
             case '\n':
             case '\r':
