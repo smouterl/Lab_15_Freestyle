@@ -18,6 +18,8 @@
 #include <unistd.h>
 #include <ncurses.h>
 #include <errno.h>
+#include <limits.h>
+#include <ctype.h>
 #include "account_data.h"
 
 // define some constants 
@@ -121,50 +123,167 @@ int updateServer(int fd, const Account_data *user) {
 
 
 
-int main (void) {
+/* Send one banking command and display the server's answer in the menu. */
+static int bankRequest(const char *command, char response[MAX]) {
+  char message[MAX] = {0};
+  snprintf(message, sizeof(message), "%s", command);
+  if (send_message(sock, message) < 0 || receive_message(sock, response) < 0)
+    return -1;
+  response[strcspn(response, "\r\n")] = '\0';
+  return 0;
+}
 
-  char line[MAX];
-  char accountnumber[MAX] = {0};
+/* The server puts the current balance after a colon in its balance and
+   successful transaction responses. */
+static int readBalance(const char *response, double *balance) {
+  const char *value = strrchr(response, ':');
+  char *end;
+  if (!value) return -1;
+  double result = strtod(value + 1, &end);
+  if (end == value + 1) return -1;
+  *balance = result;
+  return 0;
+}
 
+static int checkBalance(double *balance, char response[MAX]) {
+  if (bankRequest("balance", response) < 0) return -1;
+  return readBalance(response, balance);
+}
+
+/* The current server accepts whole dollar amounts. */
+static int promptAmount(const char *label, int *amount) {
+  char input[32] = {0};
+  char *end;
+  clear();
+  mvprintw(2, 2, "%s (whole dollars): ", label);
+  echo();
+  curs_set(1);
+  int result = getnstr(input, sizeof(input) - 1);
+  noecho();
+  curs_set(0);
+  if (result == ERR || !input[0]) return -1;
+  for (size_t i = 0; input[i]; i++)
+    if (!isdigit((unsigned char)input[i])) return -1;
+  errno = 0;
+  long value = strtol(input, &end, 10);
+  if (errno || *end || value <= 0 || value > INT_MAX) return -1;
+  *amount = (int)value;
+  return 0;
+}
+
+/* This menu follows the Deposit / Withdraw / Check Balance / Exit menu
+   in stuff.c, but asks the server to perform each operation. */
+static int accountMenu(const char *accountNumber) {
+  const char *actions[] = {"Deposit", "Withdraw", "Check Balance", "Exit"};
+  const int actionCount = 4;
+  int highlight = 0;
+  double balance = 0;
+  char response[MAX] = {0};
+  char status[MAX] = {0};
+  if (checkBalance(&balance, response) < 0) return -1;
+
+  while (1) {
+    clear();
+    mvprintw(1, 2, "Account %s", accountNumber);
+    mvprintw(3, 2, "Balance: $%.2f", balance);
+    mvprintw(5, 2, "Select an action:");
+    for (int i = 0; i < actionCount; i++) {
+      if (i == highlight) attron(A_REVERSE);
+      mvprintw(7 + i, 4, " %s ", actions[i]);
+      if (i == highlight) attroff(A_REVERSE);
+    }
+    mvaddnstr(12, 2, status, getmaxx(stdscr) > 3 ? getmaxx(stdscr) - 3 : 0);
+    mvprintw(14, 2, "Use Up/Down arrows and press Enter.");
+    refresh();
+
+    int ch = getch();
+    if (ch == KEY_UP) highlight = (highlight - 1 + actionCount) % actionCount;
+    else if (ch == KEY_DOWN) highlight = (highlight + 1) % actionCount;
+    else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER) {
+      if (highlight == 3) return 0;
+      if (highlight == 2) {
+        if (checkBalance(&balance, response) < 0) return -1;
+      } else {
+        int amount;
+        if (promptAmount(highlight == 0 ? "Enter deposit amount" : "Enter withdrawal amount", &amount) < 0) {
+          snprintf(status, sizeof(status), "Enter a positive whole number.");
+          continue;
+        }
+        char command[MAX];
+        snprintf(command, sizeof(command), "%s %d", highlight == 0 ? "deposit" : "withdraw", amount);
+        if (bankRequest(command, response) < 0) return -1;
+        if (strstr(response, "successful")) readBalance(response, &balance);
+      }
+      snprintf(status, sizeof(status), "%s", response);
+    }
+  }
+}
+
+/* The existing server selects one account per connection. */
+static int accountList(const char *accountNumber) {
+  int highlight = 0;
+  double balance;
+  char response[MAX];
+  if (checkBalance(&balance, response) < 0) return -1;
+  while (1) {
+    clear();
+    mvprintw(0, 2, "Accounts");
+    if (highlight == 0) attron(A_REVERSE);
+    mvprintw(3, 2, "Account %s : $%.2f", accountNumber, balance);
+    attroff(A_REVERSE);
+    if (highlight == 1) attron(A_REVERSE);
+    mvprintw(4, 2, "Exit");
+    attroff(A_REVERSE);
+    mvprintw(7, 2, "Use Up/Down arrows and press Enter.");
+    refresh();
+
+    int ch = getch();
+    if (ch == KEY_UP || ch == KEY_DOWN) highlight = 1 - highlight;
+    else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER) {
+      if (highlight == 1) return 0;
+      if (accountMenu(accountNumber) < 0 || checkBalance(&balance, response) < 0) return -1;
+    }
+  }
+}
+
+int main(void) {
+  char accountNumber[MAX] = {0};
   if (client_init() < 0) return 1;
 
-  printf("Enter account number: ");
-  if (fgets(accountnumber, sizeof(accountnumber), stdin) == NULL) {
-    close(sock);
-    return 0;
+  initscr();
+  cbreak();
+  noecho();
+  keypad(stdscr, TRUE);
+  curs_set(0);
+  mvprintw(2, 2, "Enter account number: ");
+  echo();
+  curs_set(1);
+  int input = getnstr(accountNumber, sizeof(accountNumber) - 1);
+  noecho();
+  curs_set(0);
+
+  int valid = input != ERR && accountNumber[0] != '\0';
+  for (size_t i = 0; accountNumber[i]; i++)
+    if (!isdigit((unsigned char)accountNumber[i])) valid = 0;
+  errno = 0;
+  long number = strtol(accountNumber, NULL, 10);
+  if (errno || number > INT_MAX) valid = 0;
+
+  int result = 0;
+  if (!valid) {
+    result = 1;
+  } else if (send_message(sock, accountNumber) < 0 || accountList(accountNumber) < 0) {
+    result = 1;
+  } else {
+    char exitMessage[MAX] = "exit";
+    send_message(sock, exitMessage);
   }
-  accountnumber[strcspn(accountnumber, "\n")] = '\0';
-  if (send_message(sock, accountnumber) < 0) {
-    perror("send account");
-    close(sock);
-    return 1;
-  }
 
-  do {
-    printf("Enter command (withdraw <amount>, deposit <amount>, balance, exit): ");
-    memset(line, 0, sizeof(line));
-    if (fgets(line, MAX, stdin) == NULL) break;
-    line[strcspn(line, "\n")] = '\0';
-    if (send_message(sock, line) < 0) {
-      perror("send command");
-      break;
-    }
-
-    if (strcmp(line, "exit") == 0) {
-        printf("Exiting client.\n");
-        break;
-    }
-
-    if (receive_message(sock, line) < 0) {
-      fprintf(stderr, "Server disconnected.\n");
-      break;
-    }
-    printf("%s\n", line);
-
-  } while (1);
-
+  endwin();
   close(sock);
-  return 0;
+  if (!valid) fprintf(stderr, "Enter a numeric account number from 0 to %d.\n", INT_MAX);
+  else if (result) fprintf(stderr, "Server disconnected or returned an invalid response.\n");
+  return result;
 }
 
 
