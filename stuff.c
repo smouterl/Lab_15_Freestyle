@@ -137,11 +137,7 @@ int main() {
         ch = getch();
         switch (ch) {
             case KEY_UP:
-<<<<<<< HEAD
-                highlight = (highlight - 1 + account.account_count+1) % (account.account_count+1);
-=======
                 highlight = (highlight - 1 + account.account_count + 1) % (account.account_count + 1);
->>>>>>> 3a8ede9 (Add account data handling and improve login functionality)
                 break;
             case KEY_DOWN:
                 highlight = (highlight + 1) % (account.account_count+1);
@@ -149,10 +145,9 @@ int main() {
             case '\n':
             case '\r':
             case KEY_ENTER:
-<<<<<<< HEAD
                 account_menu(&account, highlight);
             break;
-=======
+            /*
                 if (highlight < account.account_count) {
                     account_menu(account.accounts[highlight][0], atof(account.accounts[highlight][1]));
                 } else {
@@ -162,7 +157,7 @@ int main() {
                     return 0;
                 }
                 break;
->>>>>>> 3a8ede9 (Add account data handling and improve login functionality)
+                */
         }
     }
 
@@ -238,15 +233,10 @@ int resize_accounts(Account_data *account) {
 
     return 0;
 }
-<<<<<<< HEAD
 // *****************************************************************************
+
 // Displays the login popup before anything else; returns 1 on success
-=======
-
-
-
 /* Returns 1 when the user logs in or creates an account, 0 on exit/error. */
->>>>>>> 3a8ede9 (Add account data handling and improve login functionality)
 int login_screen(char *logged_in_user, int max_user_len) {
     enum { BOX_H = 12, BOX_W = 66 };
     char password[50];
