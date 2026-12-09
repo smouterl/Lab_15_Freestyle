@@ -44,6 +44,8 @@ int main() {
     account.accounts[1][0] = "savings";
     account.accounts[1][1] = "2000.00";
     account.account_count = 2;
+    transactions[0] = {"deposit", "100.00", "withdraw", "100.00"};
+    transactions[1] = {"deposit", "1.00", "withdraw", "1.00"};
 
 
     // Show login window BEFORE anything else
@@ -60,21 +62,16 @@ int main() {
         attroff(A_REVERSE);
         mvprintw(0, 2, "User: %s", *account.username);
         
+        // offset for accounts info
+        int accounts_offset = 3;
         for(int i = 0; i < account.account_count; i++) {
             if(highlight == i){
                 attron(A_REVERSE);
             } else {
                 attroff(A_REVERSE);
             }
-            //print account name
-            mvprintw(i+1, 2, "%s : ", account.accounts[i][0]);
-            if(highlight == i){
-                attron(A_REVERSE);
-            } else {
-                attroff(A_REVERSE);
-            }
-            // print account balence
-            mvprintw(i+1, sizeof(account.accounts[i][0])+10, "$%s", account.accounts[i][1]);
+            // print account && balence
+            mvprintw(i+accounts_offset, sizeof(account.accounts[i][0])+10, "%s : $%s", account.accounts[i][0], account.accounts[i][1]);
         }
         
         if(highlight == account.account_count){
@@ -82,10 +79,15 @@ int main() {
         } else {
             attroff(A_REVERSE);
         }
-        mvprintw(account.account_count+1, 2, "Exit");
+        mvprintw(account.account_count+accounts_offset, 2, "Exit");
         
         attroff(A_REVERSE);
         mvprintw(account.account_count+5, 2, "Use Up/Down arrows and press Enter.");
+        if(highlight < account.account_count){
+            for(int i = 0; i < sizeof(transactions[highlight]); i++){
+                mvprintw(i+accounts_offset+1, 50, "%s : %s", transactions[highlight][i], transactions[highlight][i+1]);
+            }
+        }
 
         refresh();
 
