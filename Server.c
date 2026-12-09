@@ -548,7 +548,7 @@ disconnected:
 
 int main(int argc, char **argv)
 {
-    const char *ip = argc > 1 ? argv[1] : "127.0.0.1";
+    const char *ip = argc > 1 ? argv[1] : SERVER_IP;
     long long port = SERVER_PORT;
     struct sockaddr_in address = {0};
     if (argc > 3 || inet_pton(AF_INET, ip, &address.sin_addr) != 1 ||

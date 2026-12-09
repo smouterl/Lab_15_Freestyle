@@ -406,7 +406,7 @@ static int accountList(int fd, const char *username)
 int main(int argc, char **argv)
 {
     struct sockaddr_in address = {0};
-    const char *ip = argc > 1 ? argv[1] : "127.0.0.1";
+    const char *ip = argc > 1 ? argv[1] : SERVER_IP;
     long port = SERVER_PORT;
     if (argc == 3 && strspn(argv[2], "0123456789") == strlen(argv[2]))
         port = strtol(argv[2], NULL, 10);
