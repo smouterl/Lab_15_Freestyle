@@ -44,8 +44,14 @@ int main() {
     account.accounts[1][0] = "savings";
     account.accounts[1][1] = "2000.00";
     account.account_count = 2;
-    transactions[0] = {"deposit", "100.00", "withdraw", "100.00"};
-    transactions[1] = {"deposit", "1.00", "withdraw", "1.00"};
+    account.transactions[0][0] = "deposit";
+    account.transactions[0][1] = "100.00";
+    account.transactions[0][2] = "withdraw";
+    account.transactions[0][3] = "100.00";
+    account.transactions[1][0] = "deposit";
+    account.transactions[1][1] = "1.00";
+    account.transactions[1][2] = "withdraw";
+    account.transactions[1][3] = "1.00";
 
 
     // Show login window BEFORE anything else
@@ -83,9 +89,12 @@ int main() {
         
         attroff(A_REVERSE);
         mvprintw(account.account_count+5, 2, "Use Up/Down arrows and press Enter.");
+        
         if(highlight < account.account_count){
-            for(int i = 0; i < sizeof(transactions[highlight]); i++){
-                mvprintw(i+accounts_offset+1, 50, "%s : %s", transactions[highlight][i], transactions[highlight][i+1]);
+            int num_transactions = sizeof(account.transactions[0]) /
+                       sizeof(account.transactions[0][0]);
+            for(int i = 0; i < num_transactions; i=+2){
+                //mvprintw(i+accounts_offset+1, 50, "%s : %s", account.transactions[highlight][i], account.transactions[highlight][i+1]);
             }
         }
 
