@@ -44,6 +44,7 @@ int main() {
     account.accounts[1][0] = "savings";
     account.accounts[1][1] = "2000.00";
     account.account_count = 2;
+    
     account.transactions[0][0] = "deposit";
     account.transactions[0][1] = "100.00";
     account.transactions[0][2] = "withdraw";
@@ -52,7 +53,7 @@ int main() {
     account.transactions[1][1] = "1.00";
     account.transactions[1][2] = "withdraw";
     account.transactions[1][3] = "1.00";
-
+    
 
     // Show login window BEFORE anything else
     char username_input[32];
@@ -77,7 +78,7 @@ int main() {
                 attroff(A_REVERSE);
             }
             // print account && balence
-            mvprintw(i+accounts_offset, sizeof(account.accounts[i][0])+10, "%s : $%s", account.accounts[i][0], account.accounts[i][1]);
+            mvprintw(i+accounts_offset, 2, "%s : $%s", account.accounts[i][0], account.accounts[i][1]);
         }
         
         if(highlight == account.account_count){
@@ -90,14 +91,17 @@ int main() {
         attroff(A_REVERSE);
         mvprintw(account.account_count+5, 2, "Use Up/Down arrows and press Enter.");
         
+        refresh();
+
         if(highlight < account.account_count){
             int num_transactions = sizeof(account.transactions[0]) /
                        sizeof(account.transactions[0][0]);
-            for(int i = 0; i < num_transactions; i=+2){
-                //mvprintw(i+accounts_offset+1, 50, "%s : %s", account.transactions[highlight][i], account.transactions[highlight][i+1]);
+            
+            for(int i = 0; i < num_transactions; i+=2){
+                mvprintw(i+accounts_offset+1, 50, "%s : %s", account.transactions[highlight][i], account.transactions[highlight][i+1]);
             }
         }
-
+        
         refresh();
 
         ch = getch();
