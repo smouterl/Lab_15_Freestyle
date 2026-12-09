@@ -30,11 +30,13 @@ void account_menu(Account_data *account, int account_num);
 int login_screen(char *logged_in_user, int max_user_len);
 int get_masked_password(WINDOW *win, int y, int x, char *buf, int max_len);
 int resize_accounts(Account_data *account);
+void createNewAccount(Account_data *account);
 void x_lineDrawer(int x);
 void y_lineDrawer(int y);
 
 static void free_account_data(Account_data *account) {
     for (int i = 0; i < account->account_count; i++) {
+        free(account->accounts[i][0]);
         free(account->accounts[i][1]);
     }
     free(account->accounts);
@@ -61,9 +63,14 @@ int main() {
     
     *account.username = "admin";
     *account.password = "1234";
-    account.accounts[0][0] = "checking";
-    account.accounts[1][0] = "savings";
+    account.accounts[0][0] = strdup("checking");
+    account.accounts[1][0] = strdup("savings");
     account.account_count = 2;
+    if (account.accounts[0][0] == NULL || account.accounts[1][0] == NULL) {
+        free_account_data(&account);
+        fprintf(stderr, "Could not allocate account names.\n");
+        return 1;
+    }
     const char *starting_balances[] = {"1000.00", "2000.00"};
     /* Each balance points to a writable buffer owned by this account. */
     for (int i = 0; i < account.account_count; i++) {
@@ -123,21 +130,16 @@ int main() {
             mvprintw(i+accounts_offset, 2, "%s : $%s", account.accounts[i][0], account.accounts[i][1]);
         }
         
-        if(highlight == account.account_count){
-            attron(A_REVERSE);
-        } else {
-            attroff(A_REVERSE);
-        }
-        mvprintw(account.account_count+accounts_offset, 2, "New account");
-        if(highlight == account.account_count+1){
-            attron(A_REVERSE);
-        } else {
-            attroff(A_REVERSE);
-        }
-        mvprintw(account.account_count+accounts_offset+1, 2, "Exit");
-        
+        if (highlight == account.account_count) attron(A_REVERSE);
+        else attroff(A_REVERSE);
+        mvprintw(account.account_count + accounts_offset, 2, "Create New Account");
+
+        if (highlight == account.account_count + 1) attron(A_REVERSE);
+        else attroff(A_REVERSE);
+        mvprintw(account.account_count + accounts_offset + 1, 2, "Exit");
+
         attroff(A_REVERSE);
-        mvprintw(account.account_count+5, 2, "Use Up/Down arrows and press Enter.");
+        mvprintw(account.account_count + 6, 2, "Use Up/Down arrows and press Enter.");
 
         
         if(highlight < account.account_count){
@@ -165,15 +167,15 @@ int main() {
                 highlight = (highlight - 1 + account.account_count + 2) % (account.account_count + 2);
                 break;
             case KEY_DOWN:
-                highlight = (highlight + 1) % (account.account_count+2);
+                highlight = (highlight + 1) % (account.account_count + 2);
                 break;
             case '\n':
             case '\r':
             case KEY_ENTER:
                 if (highlight < account.account_count) {
                     account_menu(&account, highlight);
-                } else if(highlight == account.account_count){
-                    //call function
+                } else if (highlight == account.account_count) {
+                    createNewAccount(&account);
                 } else {
                     running = 0;
                 }
@@ -612,4 +614,64 @@ void y_lineDrawer(int y) {
 void x_lineDrawer(int x) {
     int yMax = getmaxy(stdscr);
     mvvline(x, 1, ACS_VLINE, yMax - 2);
+}
+
+void createNewAccount(Account_data *account) {
+    if (account == NULL || account->accounts == NULL || account->transactions == NULL) {
+        return;
+    }
+
+    char new_account_name[MAX];
+    clear();
+    echo();
+    curs_set(1);
+    mvprintw(2, 2, "Enter new account name: ");
+    int input_result = getnstr(new_account_name, sizeof(new_account_name) - 1);
+    noecho();
+    curs_set(0);
+
+    if (input_result == ERR) return;
+    if (strlen(new_account_name) == 0) {
+        mvprintw(4, 2, "Account name cannot be empty. Press any key.");
+        refresh();
+        getch();
+        return;
+    }
+
+    for (int i = 0; i < account->account_count; i++) {
+        if (strcmp(account->accounts[i][0], new_account_name) == 0) {
+            mvprintw(4, 2, "Account name already exists. Press any key.");
+            refresh();
+            getch();
+            return;
+        }
+    }
+
+    if (resize_accounts(account) < 0) {
+        mvprintw(4, 2, "Failed to create new account. Press any key.");
+        refresh();
+        getch();
+        return;
+    }
+
+    int new_index = account->account_count;
+    char *name = strdup(new_account_name);
+    char *balance = malloc(BALANCE_SIZE);
+    if (name == NULL || balance == NULL) {
+        free(name);
+        free(balance);
+        mvprintw(4, 2, "Failed to create new account. Press any key.");
+        refresh();
+        getch();
+        return;
+    }
+    strcpy(balance, "0.00");
+    account->accounts[new_index][0] = name;
+    account->accounts[new_index][1] = balance;
+    memset(account->transactions[new_index], 0, sizeof(account->transactions[new_index]));
+    account->account_count++;
+
+    mvprintw(4, 2, "Account '%s' created successfully. Press any key.", new_account_name);
+    refresh();
+    getch();
 }
