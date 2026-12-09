@@ -795,6 +795,7 @@ void createNewAccount(Account_data *account) {
         getch();
         return;
     }
+    //
     strcpy(balance, "0.00");
     account->accounts[new_index][0] = name;
     account->accounts[new_index][1] = balance;
