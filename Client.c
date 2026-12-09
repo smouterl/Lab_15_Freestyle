@@ -58,10 +58,11 @@ static int receive_message(int fd, char message[MAX]) {
   message[MAX - 1] = '\0';
   return 0;
 }
+
 typedef struct {
   char username[MAX];
   char password[MAX];
-  char accounts[MAX_ACCOUNTS][2][MAX_TRNASACTION_HISTORY];
+  char accounts[MAX_ACCOUNTS][3][MAX_TRNASACTION_HISTORY];
 } Accounts;
 
 
@@ -69,20 +70,6 @@ int main (void) {
 
   char line[MAX];
   char accountnumber[MAX] = {0};
-
-  client_init();
-  initscr();              // Start curses mode
-  cbreak();               // Disable line buffering (read keys immediately)
-  noecho();               // Don't print user keystrokes to the screen
-  keypad(stdscr, TRUE);   // Enable arrow keys and function keys
-  curs_set(0);            // Hide the blinking cursor
-
-  mvprintw(2, 4, "Username: "); // Move to (y=2, x=4) and print
-  mvprintw(2, 4, "Password: ");
-  // 3. Push buffer changes to the visible terminal
-  refresh();
-  getch();
-  endwin();
 
   if (client_init() < 0) return 1;
 
