@@ -81,6 +81,11 @@ int main() {
         }
 
 
+
+
+
+
+
         mvprintw(8, 2, "Use Up/Down arrows and press Enter.");
         refresh();
 

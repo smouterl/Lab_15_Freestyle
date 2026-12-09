@@ -23,9 +23,10 @@ void get_masked_password(WINDOW *win, int y, int x, char *buf, int max_len);
 typedef struct {
     char *username[MAX];
     char *password[MAX];
-    char *accounts[MAX_ACCOUNTS][2];
-    char *transactions[MAX_ACCOUNTS][MAX_TRNASACTION_HISTORY];
+    char *(*accounts)[2];
+    char *(*transactions)[MAX_TRNASACTION_HISTORY];
     int account_count;
+    int account_capacity;
 } Account_data;
 
 
@@ -132,6 +133,8 @@ int main() {
 }
 
 
+
+
 // Reads a password character-by-character and displays '*' masks
 void get_masked_password(WINDOW *win, int y, int x, char *buf, int max_len) {
     int i = 0;
@@ -159,6 +162,50 @@ void get_masked_password(WINDOW *win, int y, int x, char *buf, int max_len) {
     buf[i] = '\0';
     curs_set(0);
 }
+
+
+int resize_accounts(Account_data *account) {
+
+    if ((double)account->account_count /
+        account->account_capacity >= 0.8) {
+
+        int old_capacity = account->account_capacity;
+        int new_capacity = old_capacity * 2;
+
+        void *temp = realloc(account->accounts,
+                             new_capacity * sizeof(*account->accounts));
+
+        if (temp == NULL) {
+            return -1;
+        }
+
+        account->accounts = temp;
+
+        temp = realloc(account->transactions,
+                       new_capacity * sizeof(*account->transactions));
+
+        if (temp == NULL) {
+            return -1;
+        }
+
+        account->transactions = temp;
+
+        // Initialize the newly allocated rows
+        for (int i = old_capacity; i < new_capacity; i++) {
+            memset(account->accounts[i], 0,
+                   sizeof(account->accounts[i]));
+
+            memset(account->transactions[i], 0,
+                   sizeof(account->transactions[i]));
+        }
+
+        account->account_capacity = new_capacity;
+    }
+
+    return 0;
+}
+
+
 
 // Displays the login popup before anything else; returns 1 on success
 int login_screen(char *logged_in_user, int max_user_len) {
