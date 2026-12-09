@@ -59,10 +59,11 @@ static int receive_message(int fd, char message[MAX]) {
   return 0;
 }
 
+
 typedef struct {
   char username[MAX];
   char password[MAX];
-  char accounts[MAX_ACCOUNTS][3][MAX_TRNASACTION_HISTORY];
+  char accounts[MAX_ACCOUNTS][3][MAX];
 } Accounts;
 
 
