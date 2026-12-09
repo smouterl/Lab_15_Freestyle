@@ -586,6 +586,22 @@ void account_menu(Account_data *account, int account_num) {
                     } else {
                         double updated_balance = withdrawing ? current_balance - amount
                                                              : current_balance + amount;
+
+                        int num_transactions = sizeof(account->transactions[account_num]) /
+                            sizeof(account->transactions[account_num][0]);
+
+                        for(int i = 0; i < num_transactions; i+=2){
+                            if(account->transactions[account_num][i] == NULL){
+                                if(withdrawing){
+                                    snprintf(account->transactions[account_num][i], sizeof("withdraw"), "withdraw");
+                                } else {
+                                    snprintf(account->transactions[account_num][i], sizeof("deposit"), "deposit");
+                                }
+                                char amount_str[256];
+                                snprintf(account->transactions[account_num][i], sizeof(amount_str), "%.2f", amount);
+                            }
+                        }
+
                         char new_balance[BALANCE_SIZE];
                         int length = snprintf(new_balance, sizeof(new_balance), "%.2f", updated_balance);
                         if (length < 0 || length >= (int)sizeof(new_balance)) {
@@ -599,6 +615,7 @@ void account_menu(Account_data *account, int account_num) {
                 } else if (highlight == 2) {
                     status_msg[0] = '\0';
                     transferMoney(account, account_num);
+                    
                 } else {
                     return;
                 }
