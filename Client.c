@@ -37,13 +37,7 @@ int main (void) {
   char line[MAX], *bank;
   char accountnumber[MAX] = {0};
 
-  initscr();              // Start curses mode
-  cbreak();               // Disable line buffering (read keys immediately)
-  noecho();               // Don't print user keystrokes to the screen
-  keypad(stdscr, TRUE);   // Enable arrow keys and function keys
-  curs_set(0);            // Hide the blinking cursor
-
-  //client_init();
+  client_init();
 
   mvprintw(2, 4, "Username: "); // Move to (y=2, x=4) and print
   mvprintw(2, 4, "Password: ");
