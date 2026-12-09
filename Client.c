@@ -17,6 +17,7 @@
 #include <arpa/inet.h>
 #include <unistd.h>
 #include <ncurses.h>
+#include <errno.h>
 
 // define some constants 
 #define MAX 256
@@ -31,45 +32,90 @@ int sock, r;
 
 int client_init();
 
+/* Send or receive a whole fixed-size message, even if TCP splits it up. */
+static int send_message(int fd, const char message[MAX]) {
+  size_t total = 0;
+  while (total < MAX) {
+    ssize_t n = send(fd, message + total, MAX - total, MSG_NOSIGNAL);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) return -1;
+    total += (size_t)n;
+  }
+  return 0;
+}
+
+static int receive_message(int fd, char message[MAX]) {
+  size_t total = 0;
+  while (total < MAX) {
+    ssize_t n = recv(fd, message + total, MAX - total, 0);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) return -1;
+    total += (size_t)n;
+  }
+  message[MAX - 1] = '\0';
+  return 0;
+}
+
 int main (void) {
 
-  int n, number, k;
-  char line[MAX], *bank;
+  char line[MAX];
   char accountnumber[MAX] = {0};
 
+<<<<<<< Updated upstream
   client_init();
+=======
+  initscr();              // Start curses mode
+  cbreak();               // Disable line buffering (read keys immediately)
+  noecho();               // Don't print user keystrokes to the screen
+  keypad(stdscr, TRUE);   // Enable arrow keys and function keys
+  curs_set(0);            // Hide the blinking cursor
+>>>>>>> Stashed changes
 
   mvprintw(2, 4, "Username: "); // Move to (y=2, x=4) and print
   mvprintw(2, 4, "Password: ");
   // 3. Push buffer changes to the visible terminal
   refresh();
   getch();
+  endwin();
+
+  if (client_init() < 0) return 1;
 
   printf("Enter account number: ");
-  fgets(accountnumber, sizeof(accountnumber), stdin);
-  accountnumber[strlen(accountnumber)-1] = 0; //remove the \n
-  k = write(sock, accountnumber, MAX); 
+  if (fgets(accountnumber, sizeof(accountnumber), stdin) == NULL) {
+    close(sock);
+    return 0;
+  }
+  accountnumber[strcspn(accountnumber, "\n")] = '\0';
+  if (send_message(sock, accountnumber) < 0) {
+    perror("send account");
+    close(sock);
+    return 1;
+  }
 
   do {
     printf("Enter command (withdraw <amount>, deposit <amount>, balance, exit): ");
-    bzero(line, MAX);
-    fgets(line, MAX, stdin);
-    line[strlen(line)-1] = 0; //remove the \n
-    n = write(sock, line, MAX);
+    memset(line, 0, sizeof(line));
+    if (fgets(line, MAX, stdin) == NULL) break;
+    line[strcspn(line, "\n")] = '\0';
+    if (send_message(sock, line) < 0) {
+      perror("send command");
+      break;
+    }
 
     if (strcmp(line, "exit") == 0) {
         printf("Exiting client.\n");
         break;
     }
 
-    bzero(line, MAX);
-    n = read(sock, line, MAX);
+    if (receive_message(sock, line) < 0) {
+      fprintf(stderr, "Server disconnected.\n");
+      break;
+    }
     printf("%s\n", line);
 
   } while (1);
 
   close(sock);
-  endwin();
   return 0;
 }
 
@@ -92,6 +138,7 @@ int client_init()
   if (r<0)
   {
     printf("connect failed\n");
+    close(sock);
     return -1;
   }
   printf("connected ok  ...\n");

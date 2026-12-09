@@ -1,232 +1,205 @@
 /**********************************************
-*  Filename: TCP Server.c
-*  Description: Basic TCP comms
-*  Author: Bob Turney
-*  Date: 3/7/2024
-*  Note: gcc -o Server Server.c
-*        ./Client
-*        ./Server
-***********************************************/  
+* TCP banking server: one thread per client
+***********************************************/
+#include <arpa/inet.h>
+#include <errno.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <netdb.h>
-#include <netinet/ip.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
-#include <unistd.h>
 #include <time.h>
-// define some constants 
+#include <unistd.h>
+
 #define MAX 256
-#define SERVER_HOST "localhost"
-#define SERVER_IP "127.0.0.1" //"127.0.0.1" $hostname -I
-#define BUFLEN 256
 #define SERVER_PORT 1234
 #define MAX_ACCOUNTS 100
 #define DEFAULT_BALANCE 1000
-
-char line[BUFLEN];
-struct sockaddr_in server_addr, client_addr;
-int mysock, csock, r, len, n;
-int accountNumber = 0;
 
 typedef struct {
     int accountNumber;
     float balance;
 } Account;
 
-int server_init();
-int getBalance(Account *account);
-int withdraw(double amount, Account *account);
-int deposit(double amount, Account *account);
-Account* setAccountNumber(char *accountnumber);
-void print(double balance, char *bank, double number);
+/* Accounts and the transaction log are shared by all client threads. */
+static Account accounts[MAX_ACCOUNTS];
+static int numAccounts = 0;
+static pthread_mutex_t accountsMutex = PTHREAD_MUTEX_INITIALIZER;
 
-Account accounts[MAX_ACCOUNTS];
-int numAccounts = 0;
-
-int main (void)
+/* The existing client protocol sends each account, command, and response
+   as a zero-padded 256-byte message. TCP may split a message across reads. */
+static int receiveMessage(int socketFd, char message[MAX])
 {
-  char line[MAX];
-  int k;
-  char accountnumber[MAX] = {0};
-  int n, number;
-
-  char *bank;
-  server_init();
-  while (1) //Try to accept a client request
-  {
-    printf("server: accepting new connection ...\n");
-    len = sizeof(client_addr);
-    csock = accept(mysock, (struct sockaddr *)&client_addr, &len);
-    if (csock < 0)
-    {
-      printf("server accept error \n");
-    }
-    printf("server accepted a client connection from \n");
-    //printf("Client: IP= %s port=%d", inet_ntoa(client_addr.sin_addr.s_addr), ntohs(client_addr.sin_port));
-    printf("Client: IP= %s port=%d \n", inet_ntoa(client_addr.sin_addr), ntohs(client_addr.sin_port));
-  
-    k = read(csock, accountnumber, MAX);
-    Account *currentAccount = setAccountNumber(accountnumber);
-    if (currentAccount == NULL) {
-        char response[MAX] = {0};
-        snprintf(response, MAX, "Server Response: Failed to set account number. Maximum accounts reached.\n");
-        n = write(csock, response, MAX);
-        close(csock);
-        continue; // Skip to the next iteration of the loop
-    }
-  while(1)
-  {
-    //n = read(csock, line, MAX);
-    n = recvfrom(csock, line, MAX, 0, NULL, NULL);
-    if (n == 0)
-    {
-      printf("server client died, server loops\n");
-      close(csock);
-      break;
-    }
-
-    char *temp2 = strtok(line, " ");
-    if (temp2 != NULL) {
-        bank = temp2;
-    } else {
-        printf("Server Response: Invalid command\n");
-        char response[MAX] = {0};
-        snprintf(response, MAX, "Server Response: Invalid command\n");
-        n = write(csock, response, MAX);
-        continue; // Skip to the next iteration of the loop
-    }
-       
-  
-
-    char *temp = strtok(NULL, " ");
-    if (temp != NULL) {
-        number = atoi(temp);
-    } else {
-        number = 0; // Default value if no number is provided
-    }
-
-    if (number < 0) {
-        char response[MAX] = {0};
-        snprintf(response, MAX, "Server Response: Invalid amount\n");
-        n = write(csock, response, MAX);
-        continue; // Skip to the next iteration of the loop
-    }
-   
-    char response[MAX] = {0};
-
-if (strcmp(bank, "withdraw") == 0) {
-  if (withdraw(number, currentAccount) == -1) { // Assuming the first account is the one to withdraw from
-     snprintf(response, MAX, "Server Response: Insufficient funds\n");
-  } else {
-       snprintf(response, MAX, "Server Response: Withdrawal of %d successful. New balance: %f\n", number, currentAccount->balance);
-        print(currentAccount -> balance, bank, number);
-    }
-} else if (strcmp(bank, "deposit") == 0) {
-    if (deposit(number, currentAccount) == 0) { // Assuming the first account is the one to deposit into
-        snprintf(response, MAX, "Server Response: Deposit of %d successful. New balance: %f\n", number, currentAccount->balance);
-         print(currentAccount -> balance, bank, number);
-    } else {
-        snprintf(response, MAX, "Server Response: Deposit failed\n");
-    }
-} else if (strcmp(bank, "balance") == 0) {
-    snprintf(response, MAX, "Server Response: Your balance is: %f\n", currentAccount->balance); // Assuming the first account is the one to check balance for
-} else if (strcmp(bank, "exit") == 0) {
-    snprintf(response, MAX, "Server Response: Exiting...\n");
-    close(csock);
-    close(mysock);
-    return 0;
-} else {
-    snprintf(response, MAX, "Server Response: Invalid command\n");
-}
-
-n = write(csock, response, MAX);
-  }
-  }
-  return 0;
-}
-
-int server_init()
-{
-  printf("create stream socket\n");
-  mysock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
-  if (mysock < 0)
-  {
-    printf("socket call failed\n");
-    return -1;
-  }
-  printf("fill server address with host IP and Port number\n");
-  server_addr.sin_family = AF_INET;
-  server_addr.sin_addr.s_addr = htonl(INADDR_ANY);
-  server_addr.sin_port = htons(SERVER_PORT);
-  printf("bind the socket");
-  r = bind(mysock, (struct sockaddr*)&server_addr, sizeof(server_addr));
-  if (r<0)
-  {
-    printf("bind failed\n");
-    return -1;
-  }
-  printf("server is listening  ...\n");
-  listen(mysock, 5); // queue length of 5
-  printf("server init done\n");
-  return 0;
-}
-
-int getBalance(Account *currentAccount) {
-     return currentAccount->balance; // Assuming the first account is the one to check balance for
- }
-
- int withdraw(double amount, Account *currentAccount) {
-     if (currentAccount == NULL || amount > currentAccount->balance) {
-         return -1;
-     }
-     currentAccount->balance -= amount;
-     return 0;
- }
-
- int deposit(double amount, Account *currentAccount) {
-    currentAccount->balance += amount;
-     return 0;
- }
- Account* setAccountNumber(char *accountnumber) {
-  accountNumber = atoi(accountnumber);
-  // Check if the account already exists
-  for (int i = 0; i < numAccounts; i++) {
-        if (accounts[i].accountNumber == accountNumber) {
-          return &accounts[i]; // Return pointer to the existing account
+    size_t total = 0;
+    while (total < MAX) {
+        ssize_t count = recv(socketFd, message + total, MAX - total, 0);
+        if (count == 0) return 0;
+        if (count < 0) {
+            if (errno == EINTR) continue;
+            return -1;
         }
+        total += (size_t)count;
     }
-    // If the account doesn't exist, create a new one
-    if (numAccounts < MAX_ACCOUNTS) {
-        accounts[numAccounts].accountNumber = accountNumber;
-        accounts[numAccounts].balance = DEFAULT_BALANCE; // Initialize with default balance
-        Account *currentAccount = &accounts[numAccounts];
-        numAccounts++;
-        return currentAccount; // Return pointer to the new account
-    } else {
-        printf("Maximum number of accounts reached.\n");
-        return NULL; // Indicate failure to create a new account
-    }
- }
+    message[MAX - 1] = '\0';
+    return 1;
+}
 
-void print(double balance, char *bank, double number) {
-    // Print out the date and time
+static int sendMessage(int socketFd, const char message[MAX])
+{
+    size_t total = 0;
+    while (total < MAX) {
+        ssize_t count = send(socketFd, message + total, MAX - total, MSG_NOSIGNAL);
+        if (count < 0) {
+            if (errno == EINTR) continue;
+            return -1;
+        }
+        if (count == 0) return -1;
+        total += (size_t)count;
+    }
+    return 0;
+}
+
+/* Called with accountsMutex held. The fixed array keeps account pointers valid. */
+static Account *setAccountNumber(const char *accountnumber)
+{
+    int number = atoi(accountnumber);
+    for (int i = 0; i < numAccounts; i++) {
+        if (accounts[i].accountNumber == number) return &accounts[i];
+    }
+    if (numAccounts == MAX_ACCOUNTS) return NULL;
+    accounts[numAccounts].accountNumber = number;
+    accounts[numAccounts].balance = DEFAULT_BALANCE;
+    return &accounts[numAccounts++];
+}
+
+/* Called with accountsMutex held so log entries match the balance updates. */
+static void logTransaction(const Account *account, const char *action, int amount)
+{
     time_t now = time(NULL);
-    struct tm *t = localtime(&now);
+    struct tm timeInfo;
     char timestamp[50];
-    strftime(timestamp, sizeof(timestamp), "%a %b %e %H:%M:%S %Y", t);
-    printf("%s\n", timestamp);
-    // Print out account number, transaction type, amount, and new balance
-    printf("- Account: %d - %s of $%.2f successful. New balance: $%.2f\n", accountNumber, bank, number, balance);
-    FILE *fp;
-    fp = fopen("transaction_log.txt", "a");
-
-    if (fp == NULL) {
-        printf("Error opening file!\n");
+    localtime_r(&now, &timeInfo);
+    strftime(timestamp, sizeof(timestamp), "%a %b %e %H:%M:%S %Y", &timeInfo);
+    printf("%s\n - Account: %d - %s of $%.2f successful. New balance: $%.2f\n",
+           timestamp, account->accountNumber, action, (double)amount, account->balance);
+    FILE *file = fopen("transaction_log.txt", "a");
+    if (file == NULL) {
+        perror("transaction_log.txt");
         return;
     }
-    fprintf(fp, "%s\n - Account: %d - %s of $%.2f successful. New balance: $%.2f\n", timestamp, accountNumber, bank, number, balance);
-    fclose(fp);
+    fprintf(file, "%s\n - Account: %d - %s of $%.2f successful. New balance: $%.2f\n",
+            timestamp, account->accountNumber, action, (double)amount, account->balance);
+    fclose(file);
+}
+
+static void *serveClient(void *argument)
+{
+    int client = *(int *)argument;
+    free(argument);
+    char message[MAX];
+    char response[MAX];
+
+    if (receiveMessage(client, message) <= 0) {
+        close(client);
+        return NULL;
+    }
+
+    pthread_mutex_lock(&accountsMutex);
+    Account *account = setAccountNumber(message);
+    pthread_mutex_unlock(&accountsMutex);
+    if (account == NULL) {
+        memset(response, 0, sizeof(response));
+        snprintf(response, sizeof(response), "Server Response: Failed to set account number. Maximum accounts reached.\n");
+        sendMessage(client, response);
+        close(client);
+        return NULL;
+    }
+
+    while (receiveMessage(client, message) > 0) {
+        char *save = NULL;
+        char *command = strtok_r(message, " ", &save);
+        char *amountText = strtok_r(NULL, " ", &save);
+        int amount = amountText != NULL ? atoi(amountText) : 0;
+        memset(response, 0, sizeof(response));
+
+        if (command == NULL) {
+            snprintf(response, sizeof(response), "Server Response: Invalid command\n");
+        } else if (amount < 0) {
+            snprintf(response, sizeof(response), "Server Response: Invalid amount\n");
+        } else if (strcmp(command, "exit") == 0) {
+            break; /* Only this client exits; the listening server keeps running. */
+        } else {
+            /* Hold the lock over the entire transaction, including its log. */
+            pthread_mutex_lock(&accountsMutex);
+            if (strcmp(command, "withdraw") == 0) {
+                if (amount > account->balance) {
+                    snprintf(response, sizeof(response), "Server Response: Insufficient funds\n");
+                } else {
+                    account->balance -= amount;
+                    snprintf(response, sizeof(response), "Server Response: Withdrawal of %d successful. New balance: %f\n", amount, account->balance);
+                    logTransaction(account, command, amount);
+                }
+            } else if (strcmp(command, "deposit") == 0) {
+                account->balance += amount;
+                snprintf(response, sizeof(response), "Server Response: Deposit of %d successful. New balance: %f\n", amount, account->balance);
+                logTransaction(account, command, amount);
+            } else if (strcmp(command, "balance") == 0) {
+                snprintf(response, sizeof(response), "Server Response: Your balance is: %f\n", account->balance);
+            } else {
+                snprintf(response, sizeof(response), "Server Response: Invalid command\n");
+            }
+            pthread_mutex_unlock(&accountsMutex);
+        }
+        if (sendMessage(client, response) < 0) break;
+    }
+
+    close(client);
+    printf("Client disconnected\n");
+    return NULL;
+}
+
+int main(void)
+{
+    int listener = socket(AF_INET, SOCK_STREAM, 0);
+    if (listener < 0) { perror("socket"); return 1; }
+    int reuse = 1;
+    setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
+    struct sockaddr_in address = {0};
+    address.sin_family = AF_INET;
+    address.sin_addr.s_addr = htonl(INADDR_ANY);
+    address.sin_port = htons(SERVER_PORT);
+    if (bind(listener, (struct sockaddr *)&address, sizeof(address)) < 0 ||
+        listen(listener, 5) < 0) {
+        perror("server setup");
+        close(listener);
+        return 1;
+    }
+    printf("Server listening on port %d\n", SERVER_PORT);
+
+    for (;;) {
+        struct sockaddr_in clientAddress;
+        socklen_t addressLength = sizeof(clientAddress);
+        int client = accept(listener, (struct sockaddr *)&clientAddress, &addressLength);
+        if (client < 0) {
+            if (errno != EINTR) perror("accept");
+            continue;
+        }
+        int *clientArgument = malloc(sizeof(*clientArgument));
+        if (clientArgument == NULL) {
+            perror("malloc");
+            close(client);
+            continue;
+        }
+        *clientArgument = client;
+        pthread_t thread;
+        int result = pthread_create(&thread, NULL, serveClient, clientArgument);
+        if (result != 0) {
+            fprintf(stderr, "pthread_create: %s\n", strerror(result));
+            free(clientArgument);
+            close(client);
+            continue;
+        }
+        pthread_detach(thread);
+        printf("Client connected: %s:%d\n", inet_ntoa(clientAddress.sin_addr), ntohs(clientAddress.sin_port));
+    }
 }
