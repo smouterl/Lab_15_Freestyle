@@ -48,7 +48,7 @@ int main() {
     if (account.accounts == NULL || account.transactions == NULL) {
         free(account.accounts);
         free(account.transactions);
-        endwin();
+        fprintf(stderr, "Could not allocate account data.\n");
         return 1;
     }
     
@@ -69,7 +69,6 @@ int main() {
     account.transactions[1][2] = "withdraw";
     account.transactions[1][3] = "1.00";
     
-    printf("temp\n");
 
     initscr();
     cbreak();
@@ -78,12 +77,15 @@ int main() {
     curs_set(0);
 
     // Show login window BEFORE anything else
-    char username_input[32];
-    //login_screen(username_input, sizeof(username_input));
+    char username_input[50];
+    if (!login_screen(username_input, sizeof(username_input))) {
+        endwin();
+        free(account.accounts);
+        free(account.transactions);
+        return 1;
+    }
 
     int highlight = 0;
-    double savings_balance = 100.00;
-    double deposit_balance = 100.00;
     int ch;
 
     // *********************************************************************
@@ -91,7 +93,7 @@ int main() {
     while (1) {
         clear();
         attroff(A_REVERSE);
-        mvprintw(0, 2, "User: %s", *account.username);
+        mvprintw(0, 2, "User: %s", username_input);
         
         // offset for accounts info
         int accounts_offset = 3;
@@ -135,7 +137,11 @@ int main() {
         ch = getch();
         switch (ch) {
             case KEY_UP:
+<<<<<<< HEAD
                 highlight = (highlight - 1 + account.account_count+1) % (account.account_count+1);
+=======
+                highlight = (highlight - 1 + account.account_count + 1) % (account.account_count + 1);
+>>>>>>> 3a8ede9 (Add account data handling and improve login functionality)
                 break;
             case KEY_DOWN:
                 highlight = (highlight + 1) % (account.account_count+1);
@@ -143,8 +149,20 @@ int main() {
             case '\n':
             case '\r':
             case KEY_ENTER:
+<<<<<<< HEAD
                 account_menu(&account, highlight);
             break;
+=======
+                if (highlight < account.account_count) {
+                    account_menu(account.accounts[highlight][0], atof(account.accounts[highlight][1]));
+                } else {
+                    endwin();
+                    free(account.accounts);
+                    free(account.transactions);
+                    return 0;
+                }
+                break;
+>>>>>>> 3a8ede9 (Add account data handling and improve login functionality)
         }
     }
 
@@ -220,56 +238,126 @@ int resize_accounts(Account_data *account) {
 
     return 0;
 }
+<<<<<<< HEAD
 // *****************************************************************************
 // Displays the login popup before anything else; returns 1 on success
+=======
+
+
+
+/* Returns 1 when the user logs in or creates an account, 0 on exit/error. */
+>>>>>>> 3a8ede9 (Add account data handling and improve login functionality)
 int login_screen(char *logged_in_user, int max_user_len) {
-    int max_y, max_x;
-    getmaxyx(stdscr, max_y, max_x);
+    enum { BOX_H = 12, BOX_W = 66 };
+    char password[50];
+    char file_user[50], file_password[50];
+    FILE *file = fopen("accounts.txt", "a+");
+    if (file == NULL) {
+        clear();
+        mvprintw(1, 1, "Cannot open accounts.txt: %s", strerror(errno));
+        mvprintw(3, 1, "Press any key to exit.");
+        refresh();
+        getch();
+        return 0;
+    }
 
-    int box_h = 9;
-    int box_w = 44;
-    int start_y = (max_y - box_h) / 2;
-    int start_x = (max_x - box_w) / 2;
+    if (LINES < BOX_H || COLS < BOX_W) {
+        fclose(file);
+        clear();
+        mvprintw(0, 0, "Terminal must be at least %d columns by %d rows.", BOX_W, BOX_H);
+        refresh();
+        getch();
+        return 0;
+    }
 
-    WINDOW *login_win = newwin(box_h, box_w, start_y, start_x);
-    keypad(login_win, TRUE); // Enable backspace handling inside this window
-
-    char password[32];
+    WINDOW *win = newwin(BOX_H, BOX_W, (LINES - BOX_H) / 2, (COLS - BOX_W) / 2);
+    if (win == NULL) {
+        fclose(file);
+        return 0;
+    }
+    keypad(win, TRUE);
 
     while (1) {
-        werase(login_win);
-        box(login_win, 0, 0);
-        mvwprintw(login_win, 1, 14, "=== LOGIN ===");
-        mvwprintw(login_win, 3, 3, "Username: ");
-        mvwprintw(login_win, 5, 3, "Password: ");
-        wrefresh(login_win);
-
-        // 1. Read Username (mvwgetnstr automatically stops when Enter is pressed)
+        werase(win);
+        box(win, 0, 0);
+        mvwprintw(win, 1, 25, "=== LOGIN ===");
+        mvwprintw(win, 3, 3, "Username: ");
+        mvwprintw(win, 5, 3, "Password: ");
+        wrefresh(win);
         echo();
         curs_set(1);
-        mvwgetnstr(login_win, 3, 13, logged_in_user, max_user_len - 1);
+        int input_result = mvwgetnstr(win, 3, 13, logged_in_user, max_user_len - 1);
         noecho();
+        if (input_result == ERR) break;
+        wmove(win, 5, 13);
+        wrefresh(win);
+        get_masked_password(win, 5, 13, password, sizeof(password));
 
-        // 2. Immediately move cursor down to the Password field
-        wmove(login_win, 5, 13);
-        wrefresh(login_win);
+        if (logged_in_user[0] == '\0' || password[0] == '\0' ||
+            strpbrk(logged_in_user, " \t\r\n") || strpbrk(password, " \t\r\n")) {
+            mvwprintw(win, 7, 3, "Enter a username and password without spaces.");
+            mvwprintw(win, 9, 3, "Press any key to try again.");
+            wrefresh(win);
+            wgetch(win);
+            continue;
+        }
 
-        // 3. Read Password right away (no extra wgetch needed)
-        get_masked_password(login_win, 5, 13, password, sizeof(password));
-
-
-        // 3. Check credentials (demo: user "admin", pass "1234")
-        if (strcmp(logged_in_user, "admin") == 0 && strcmp(password, "1234") == 0) {
-            delwin(login_win);
+        rewind(file);
+        int found = 0;
+        while (fscanf(file, "%49s %49s", file_user, file_password) == 2) {
+            if (strcmp(logged_in_user, file_user) == 0) {
+                found = 1;
+                break;
+            }
+        }
+        if (ferror(file)) {
+            mvwprintw(win, 7, 3, "Error reading accounts.txt. Press any key.");
+            wrefresh(win);
+            wgetch(win);
+            break;
+        }
+        if (found && strcmp(password, file_password) == 0) {
+            fclose(file);
+            delwin(win);
             clear();
             refresh();
             return 1;
-        } else {
-            mvwprintw(login_win, 7, 3, "Invalid login! Press any key...");
-            wrefresh(login_win);
-            wgetch(login_win);
         }
+        if (found) {
+            mvwprintw(win, 7, 3, "Incorrect password. Press any key to try again.");
+            wrefresh(win);
+            wgetch(win);
+            continue;
+        }
+
+        mvwprintw(win, 7, 3, "Username not found. Create an account? (y/n): ");
+        wrefresh(win);
+        int choice = wgetch(win);
+        if (choice != 'y' && choice != 'Y') {
+            mvwprintw(win, 9, 3, "Press any key to try again, or q to exit.");
+            wrefresh(win);
+            choice = wgetch(win);
+            if (choice == 'q' || choice == 'Q') break;
+            continue;
+        }
+        /* a+ writes always append; positioning also switches from reading to writing. */
+        if (fseek(file, 0, SEEK_END) != 0 ||
+            fprintf(file, "%s %s\n", logged_in_user, password) < 0 ||
+            fflush(file) == EOF) {
+            mvwprintw(win, 9, 3, "Error saving account. Press any key to exit.");
+            wrefresh(win);
+            wgetch(win);
+            break;
+        }
+        fclose(file);
+        delwin(win);
+        clear();
+        refresh();
+        return 1;
     }
+    fclose(file);
+    delwin(win);
+    return 0;
 }
 // *****************************************************************************
 double prompt_amount(const char *label) {
