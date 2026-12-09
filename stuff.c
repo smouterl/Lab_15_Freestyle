@@ -24,11 +24,12 @@ typedef struct {
     int account_capacity;
 } Account_data;
 
-void account_menu(const char *account_name, double *balance);
+void account_menu(const char *account_name, double balance);
 int login_screen(char *logged_in_user, int max_user_len);
 void get_masked_password(WINDOW *win, int y, int x, char *buf, int max_len);
 int resize_accounts(Account_data *account);
-
+void x_lineDrawer(int x);
+void y_lineDrawer(int y);
 
 int main() {
 
@@ -141,9 +142,9 @@ int main() {
             case '\r':
             case KEY_ENTER:
                 if (highlight == 0) {
-                    account_menu("Savings", &savings_balance);
+                    account_menu(account.accounts[highlight][0], atof(account.accounts[highlight][1]));
                 } else if (highlight == 1) {
-                    account_menu("Deposit", &deposit_balance);
+                    account_menu(account.accounts[highlight][0], atof(account.accounts[highlight][1]));
                 } else {
                     endwin();
                     return 0;
@@ -155,7 +156,6 @@ int main() {
     endwin();
     return 0;
 }
-
 
 
 
@@ -309,7 +309,7 @@ double prompt_amount(const char *label) {
     return strtod(input, NULL);
 }
 
-void account_menu(const char *account_name, double *balance) {
+void account_menu(const char *account_name, double balance) {
     const char *actions[] = {
         "Deposit",
         "Withdraw",
@@ -324,7 +324,7 @@ void account_menu(const char *account_name, double *balance) {
     while (1) {
         clear();
         mvprintw(1, 2, "%s Account", account_name);
-        mvprintw(3, 2, "Balance: $%.2f", *balance);
+        mvprintw(3, 2, "Balance: $%.2f", balance);
         mvprintw(5, 2, "Select an action:");
 
         for (int i = 0; i < num_actions; i++) {
@@ -356,22 +356,22 @@ void account_menu(const char *account_name, double *balance) {
                 if (highlight == 0) {
                     double amount = prompt_amount("Enter deposit amount: ");
                     if (amount > 0) {
-                        *balance += amount;
+                        balance += amount;
                         snprintf(status_msg, sizeof(status_msg), "Deposited $%.2f.", amount);
                     } else {
                         snprintf(status_msg, sizeof(status_msg), "Invalid deposit amount.");
                     }
                 } else if (highlight == 1) {
                     double amount = prompt_amount("Enter withdraw amount: ");
-                    if (amount > 0 && amount <= *balance) {
-                        *balance -= amount;
+                    if (amount > 0 && amount <= balance) {
+                        balance -= amount;
                         snprintf(status_msg, sizeof(status_msg), "Withdrew $%.2f.", amount);
                     } else {
                         snprintf(status_msg, sizeof(status_msg), "Invalid or insufficient funds.");
                     }
                 } else if (highlight == 2) {
                     snprintf(status_msg, sizeof(status_msg), "%s balance: $%.2f",
-                             account_name, *balance);
+                             account_name, balance);
                 } else {
                     return;
                 }
@@ -380,11 +380,11 @@ void account_menu(const char *account_name, double *balance) {
     }
 }
 
-void lineDrawer(int y) {
+void y_lineDrawer(int y) {
     int xMax = getmaxx(stdscr);
     mvhline(y, 1, ACS_HLINE, xMax - 2);
 }
-void lineDrawer(int x) {
+void x_lineDrawer(int x) {
     int yMax = getmaxy(stdscr);
     mvvline(x, 1, ACS_VLINE, yMax - 2);
 }
