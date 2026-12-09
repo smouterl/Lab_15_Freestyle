@@ -26,6 +26,9 @@
 #define BUFLEN 256
 #define SERVER_PORT 1234
 
+#define MAX_ACCOUNTS 10
+#define MAX_TRNASACTION_HISTORY = 256
+
 char line[BUFLEN];
 struct sockaddr_in server_addr;
 int sock, r;
@@ -55,21 +58,24 @@ static int receive_message(int fd, char message[MAX]) {
   message[MAX - 1] = '\0';
   return 0;
 }
+typedef struct {
+  char username[MAX];
+  char password[MAX];
+  char accounts[MAX_ACCOUNTS][2][MAX_TRNASACTION_HISTORY];
+} Accounts;
+
 
 int main (void) {
 
   char line[MAX];
   char accountnumber[MAX] = {0};
 
-<<<<<<< Updated upstream
   client_init();
-=======
   initscr();              // Start curses mode
   cbreak();               // Disable line buffering (read keys immediately)
   noecho();               // Don't print user keystrokes to the screen
   keypad(stdscr, TRUE);   // Enable arrow keys and function keys
   curs_set(0);            // Hide the blinking cursor
->>>>>>> Stashed changes
 
   mvprintw(2, 4, "Username: "); // Move to (y=2, x=4) and print
   mvprintw(2, 4, "Password: ");
