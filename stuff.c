@@ -11,6 +11,7 @@
 #include <unistd.h>
 #include <ncurses.h>
 #include <errno.h>
+#include <time.h>
 
 #define MAX 256
 #define MAX_ACCOUNTS 10
@@ -33,6 +34,113 @@ int resize_accounts(Account_data *account);
 void createNewAccount(Account_data *account);
 void x_lineDrawer(int x);
 void y_lineDrawer(int y);
+
+/* Append successful transactions to transaction_log.txt.
+   Transfers write one entry for each account. */
+static int log_transaction(const char *account_name, const char *action,
+                           double amount, const char *new_balance,
+                           const char *other_account, const char *other_action,
+                           const char *other_balance) {
+    time_t now = time(NULL);
+    struct tm *local = localtime(&now);
+    char timestamp[32];
+    if (local == NULL || strftime(timestamp, sizeof(timestamp),
+                                  "%a %b %e %H:%M:%S %Y", local) == 0) {
+        return -1;
+    }
+
+    FILE *log = fopen("transaction_log.txt", "a");
+    if (log == NULL) return -1;
+
+    int failed = fprintf(log, "%s\n - Account: %s - %s of $%.2f successful. New balance: $%s\n",
+                         timestamp, account_name, action, amount, new_balance) < 0;
+    if (other_account != NULL && !failed) {
+        failed = fprintf(log, "%s\n - Account: %s - %s of $%.2f successful. New balance: $%s\n",
+                         timestamp, other_account, other_action, amount, other_balance) < 0;
+    }
+    if (fclose(log) == EOF) failed = 1;
+    return failed ? -1 : 0;
+}
+
+/* Read the latest entries for the highlighted account from the log file. */
+static void display_transaction_history(const char *account_name) {
+    int rows, cols;
+    getmaxyx(stdscr, rows, cols);
+    int x = cols / 2;
+    if (x < 32) x = 32;
+    int width = cols - x - 1;
+    if (width < 10 || rows < 7) return;
+
+    mvaddnstr(1, x, "Transaction History", width);
+    int capacity = (rows - 4) / 3;
+    if (capacity < 1) return;
+
+    typedef struct {
+        char timestamp[128];
+        char details[1024];
+    } HistoryEntry;
+    HistoryEntry *entries = calloc((size_t)capacity, sizeof(*entries));
+    if (entries == NULL) {
+        mvaddnstr(3, x, "Unable to load history.", width);
+        return;
+    }
+
+    FILE *log = fopen("transaction_log.txt", "r");
+    if (log == NULL) {
+        mvaddnstr(3, x, errno == ENOENT ? "No transactions yet." : "Could not read transaction log.", width);
+        free(entries);
+        return;
+    }
+
+    char timestamp[128], line[1024];
+    char prefix[MAX + 20];
+    snprintf(prefix, sizeof(prefix), " - Account: %s - ", account_name);
+    size_t prefix_len = strlen(prefix);
+    int count = 0;
+    while (fgets(timestamp, sizeof(timestamp), log) != NULL &&
+           fgets(line, sizeof(line), log) != NULL) {
+        if (strncmp(line, prefix, prefix_len) != 0) continue;
+        const char *details = line + prefix_len;
+        /* Match known actions so account names that share a prefix don't overlap. */
+        if (strncmp(details, "deposit of $", 12) != 0 &&
+            strncmp(details, "withdrawal of $", 15) != 0 &&
+            strncmp(details, "transfer to ", 12) != 0 &&
+            strncmp(details, "transfer from ", 14) != 0) continue;
+        int slot = count % capacity;
+        timestamp[strcspn(timestamp, "\r\n")] = '\0';
+        line[strcspn(line, "\r\n")] = '\0';
+        snprintf(entries[slot].timestamp, sizeof(entries[slot].timestamp), "%s", timestamp);
+        snprintf(entries[slot].details, sizeof(entries[slot].details), "%s", details);
+        count++;
+    }
+    int read_error = ferror(log);
+    fclose(log);
+
+    if (read_error) {
+        mvaddnstr(3, x, "Error reading transaction log.", width);
+    } else if (count == 0) {
+        mvaddnstr(3, x, "No transactions yet.", width);
+    } else {
+        int shown = count < capacity ? count : capacity;
+        for (int i = 0; i < shown; i++) {
+            int slot = (count - 1 - i) % capacity;
+            int row = 3 + i * 3;
+            char *balance = strstr(entries[slot].details, " successful. New balance: $");
+            if (balance != NULL) {
+                *balance = '\0';
+                balance += strlen(" successful. New balance: $");
+            }
+            mvaddnstr(row, x, entries[slot].timestamp, width);
+            mvaddnstr(row + 1, x, entries[slot].details, width);
+            if (balance != NULL) {
+                char balance_line[BALANCE_SIZE + 20];
+                snprintf(balance_line, sizeof(balance_line), "New balance: $%s", balance);
+                mvaddnstr(row + 2, x, balance_line, width);
+            }
+        }
+    }
+    free(entries);
+}
 
 static void free_account_data(Account_data *account) {
     for (int i = 0; i < account->account_count; i++) {
@@ -142,18 +250,8 @@ int main() {
         mvprintw(account.account_count + 6, 2, "Use Up/Down arrows and press Enter.");
 
         
-        if(highlight < account.account_count){
-            int num_transactions = sizeof(account.transactions[0]) /
-                       sizeof(account.transactions[0][0]);
-            
-            for(int i = 0; i < num_transactions; i+=2){
-
-                if (account.transactions[highlight][i] == NULL ||
-                    account.transactions[highlight][i + 1] == NULL) {
-                break;
-                }
-                mvprintw(i+accounts_offset+1, 50, "%s : %s", account.transactions[highlight][i], account.transactions[highlight][i+1]);
-            }
+        if (highlight < account.account_count) {
+            display_transaction_history(account.accounts[highlight][0]);
         }
         
         refresh();
@@ -515,7 +613,18 @@ int transferMoney(Account_data *account, int currentAccount) {
     strcpy(account->accounts[currentAccount][1], newSource);
     strcpy(account->accounts[destination][1], newDestination);
 
-    mvprintw(6, 2, "Transfer successful. Press any key.");
+    char source_action[MAX + 20];
+    char destination_action[MAX + 20];
+    snprintf(source_action, sizeof(source_action), "transfer to %s", account->accounts[destination][0]);
+    snprintf(destination_action, sizeof(destination_action), "transfer from %s", account->accounts[currentAccount][0]);
+    int log_result = log_transaction(account->accounts[currentAccount][0], source_action,
+                                     amount, newSource, account->accounts[destination][0],
+                                     destination_action, newDestination);
+    if (log_result == 0) {
+        mvprintw(6, 2, "Transfer successful. Press any key.");
+    } else {
+        mvprintw(6, 2, "Transfer successful, but logging failed. Press any key.");
+    }
     refresh();
     getch();
 
@@ -608,8 +717,15 @@ void account_menu(Account_data *account, int account_num) {
                             snprintf(status_msg, sizeof(status_msg), "Balance is too large.");
                         } else {
                             strcpy(balance, new_balance);
-                            snprintf(status_msg, sizeof(status_msg), "%s $%.2f.",
-                                     withdrawing ? "Withdrew" : "Deposited", amount);
+                            if (log_transaction(account->accounts[account_num][0],
+                                                withdrawing ? "withdrawal" : "deposit",
+                                                amount, balance, NULL, NULL, NULL) == 0) {
+                                snprintf(status_msg, sizeof(status_msg), "%s $%.2f.",
+                                         withdrawing ? "Withdrew" : "Deposited", amount);
+                            } else {
+                                snprintf(status_msg, sizeof(status_msg),
+                                         "Transaction successful, but logging failed.");
+                            }
                         }
                     }
                 } else if (highlight == 2) {
