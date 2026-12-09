@@ -45,7 +45,7 @@ static int log_transaction(const char *account_name, const char *action,
     struct tm *local = localtime(&now);
     char timestamp[32];
     if (local == NULL || strftime(timestamp, sizeof(timestamp),
-                                  "%a %b %e %H:%M:%S %Y", local) == 0) {
+                                  "%a %b %e %H:%M:%S %Y\n", local) == 0) {
         return -1;
     }
 
