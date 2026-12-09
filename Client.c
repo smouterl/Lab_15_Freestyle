@@ -18,6 +18,7 @@
 #include <unistd.h>
 #include <ncurses.h>
 #include <errno.h>
+#include "account_data.h"
 
 // define some constants 
 #define MAX 256
@@ -25,9 +26,6 @@
 #define SERVER_IP "127.0.0.1" //"127.0.0.1" $hostname -I
 #define BUFLEN 256
 #define SERVER_PORT 1234
-
-#define MAX_ACCOUNTS 10
-#define MAX_TRNASACTION_HISTORY = 256
 
 char line[BUFLEN];
 struct sockaddr_in server_addr;
@@ -59,12 +57,68 @@ static int receive_message(int fd, char message[MAX]) {
   return 0;
 }
 
+/* Change the balance in the client's copy. The new string must stay valid
+   until the client is finished using it (for example, a string literal or
+   a buffer that belongs to the account screen). */
+int updateLocalBalance(Account_data *user, int account, char *newBalance) {
+  if (!user || account < 0 || account >= user->account_count || !newBalance)
+    return -1;
+  user->accounts[account][1] = newBalance;
+  return 0;
+}
 
-typedef struct {
-  char username[MAX];
-  char password[MAX];
-  char accounts[MAX_ACCOUNTS][3][MAX];
-} Accounts;
+/* Each field is sent as one of the 256-byte messages used by this client. */
+static int sendField(int fd, const char *field) {
+  char message[MAX] = {0};
+  if (!field || strlen(field) >= MAX || strpbrk(field, ",\r\n")) return -1;
+  strcpy(message, field);
+  return send_message(fd, message);
+}
+
+static int sendNumber(int fd, int number) {
+  char message[MAX] = {0};
+  snprintf(message, sizeof(message), "%d", number);
+  return send_message(fd, message);
+}
+
+/* Send the client's copy to the server after the normal account handshake.
+   The server replies once it has saved the user's record. */
+int updateServer(int fd, const Account_data *user) {
+  if (!user || !user->username[0] || !user->username[0][0] ||
+      !user->password[0] || !user->password[0][0] ||
+      user->account_count < 0 || user->account_count > MAX_ACCOUNTS) return -1;
+
+  /* Check all fields before sending so an invalid field cannot leave an
+     unfinished request on the socket. Commas are reserved for the file. */
+  const char *fields[2] = {user->username[0], user->password[0]};
+  for (int i = 0; i < 2; i++)
+    if (strlen(fields[i]) >= MAX || strpbrk(fields[i], ",\r\n")) return -1;
+  for (int i = 0; i < user->account_count; i++) {
+    for (int j = 0; j < 2; j++)
+      if (!user->accounts[i][j] || !user->accounts[i][j][0] ||
+          strlen(user->accounts[i][j]) >= MAX || strpbrk(user->accounts[i][j], ",\r\n")) return -1;
+    for (int j = 0; j < MAX_TRNASACTION_HISTORY; j++)
+      if (user->transactions[i][j] && (!user->transactions[i][j][0] ||
+          strlen(user->transactions[i][j]) >= MAX || strpbrk(user->transactions[i][j], ",\r\n"))) return -1;
+  }
+
+  if (sendField(fd, "saveuser") < 0 || sendField(fd, user->username[0]) < 0 ||
+      sendField(fd, user->password[0]) < 0 || sendNumber(fd, user->account_count) < 0) return -1;
+  for (int i = 0; i < user->account_count; i++) {
+    int count = 0;
+    for (int j = 0; j < MAX_TRNASACTION_HISTORY; j++)
+      if (user->transactions[i][j]) count++;
+    if (sendField(fd, user->accounts[i][0]) < 0 || sendField(fd, user->accounts[i][1]) < 0 ||
+        sendNumber(fd, count) < 0) return -1;
+    for (int j = 0; j < MAX_TRNASACTION_HISTORY; j++)
+      if (user->transactions[i][j] &&
+          (sendNumber(fd, j) < 0 || sendField(fd, user->transactions[i][j]) < 0)) return -1;
+  }
+  char response[MAX];
+  if (receive_message(fd, response) < 0 || strcmp(response, "USER_UPDATE_OK") != 0) return -1;
+  return 0;
+}
+
 
 
 int main (void) {

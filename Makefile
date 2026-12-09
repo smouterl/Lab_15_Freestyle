@@ -3,10 +3,10 @@ CFLAGS = -Wall -Wextra
 
 all: Server Client ncursesTest
 
-Server: Server.c
-	$(CC) $(CFLAGS) -o Server Server.c
+Server: Server.c account_data.h
+	$(CC) $(CFLAGS) -pthread -o Server Server.c
 
-Client: Client.c
+Client: Client.c account_data.h
 	$(CC) $(CFLAGS) -o Client Client.c -lncurses
 
 ncursesTest: ncursesTest.c
