@@ -355,3 +355,12 @@ void account_menu(const char *account_name, double *balance) {
         }
     }
 }
+
+void lineDrawer(int y) {
+    int xMax = getmaxx(stdscr);
+    mvhline(y, 1, ACS_HLINE, xMax - 2);
+}
+void lineDrawer(int x) {
+    int yMax = getmaxy(stdscr);
+    mvvline(x, 1, ACS_VLINE, yMax - 2);
+}
