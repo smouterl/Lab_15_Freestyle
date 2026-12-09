@@ -301,24 +301,15 @@ static int addAccount(Account_data *user, const char *name)
 static void authenticate(const char *command, const char *name, const char *password,
                          char session[MAX_USERNAME + 1], Reply *reply)
 {
-    if (!validUsername(name) || !password || !password[0] ||
-        strlen(password) > MAX_PASSWORD || strpbrk(password, "\r\n")) {
-        strcpy(reply->status, "ERR Enter a valid username and password.");
+    if (!validUsername(name) || !validField(password) || strlen(password) > MAX_PASSWORD) {
+        strcpy(reply->status, "ERR Enter a valid username and a password without commas.");
         return;
     }
 
     int registering = strcmp(command, "REGISTER") == 0;
-    struct crypt_data cryptState = {0};
-    char *hash = NULL;
-    if (registering) {
-        char salt[CRYPT_GENSALT_OUTPUT_SIZE];
-        if (crypt_gensalt_rn("$y$", 0, NULL, 0, salt, sizeof(salt)))
-            hash = crypt_r(password, salt, &cryptState);
-        if (!hash || hash[0] != '$') {
-            strcpy(reply->status, "ERR Could not hash password.");
-            return;
-        }
-    }
+    /* Tag plaintext so existing password hashes cannot be used as passwords. */
+    char storedPassword[MAX_PASSWORD + sizeof("plain:")];
+    snprintf(storedPassword, sizeof(storedPassword), "plain:%s", password);
 
     Account_data user = {0};
     pthread_mutex_lock(&accountsMutex);
@@ -329,7 +320,7 @@ static void authenticate(const char *command, const char *name, const char *pass
         strcpy(reply->status, "ERR That username already exists.");
     } else if (registering) {
         user.username[0] = strdup(name);
-        user.password[0] = strdup(hash);
+        user.password[0] = strdup(storedPassword);
         if (!user.username[0] || !user.password[0] ||
             addAccount(&user, "checking") < 0 || addAccount(&user, "savings") < 0 ||
             saveUserToFile(&user) < 0) {
@@ -338,19 +329,14 @@ static void authenticate(const char *command, const char *name, const char *pass
             strcpy(session, name);
             strcpy(reply->status, "OK User created.");
         }
+    } else if (result == 1 && strcmp(storedPassword, user.password[0]) == 0) {
+        strcpy(session, name);
+        strcpy(reply->status, "OK Signed in.");
+    } else {
+        strcpy(reply->status, "ERR Incorrect username or password.");
     }
     pthread_mutex_unlock(&accountsMutex);
-
-    if (!registering && result >= 0) {
-        hash = result == 1 && user.password[0][0] == '$'
-             ? crypt_r(password, user.password[0], &cryptState) : NULL;
-        if (hash && strcmp(hash, user.password[0]) == 0) {
-            strcpy(session, name);
-            strcpy(reply->status, "OK Signed in.");
-        } else {
-            strcpy(reply->status, "ERR Incorrect username or password.");
-        }
-    }
+    explicit_bzero(storedPassword, sizeof(storedPassword));
     freeLoadedUser(&user);
 }
 
