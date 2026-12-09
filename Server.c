@@ -2,7 +2,10 @@
 * TCP banking server: one thread per client
 ***********************************************/
 #include <arpa/inet.h>
+#include <ctype.h>
+#include <crypt.h>
 #include <errno.h>
+#include <limits.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,22 +15,10 @@
 #include <unistd.h>
 #include "account_data.h"
 
-#define MAX 256
-#define SERVER_PORT 1234
-#define LEGACY_MAX_ACCOUNTS 100
-#define DEFAULT_BALANCE 1000
-
-typedef struct {
-    int accountNumber;
-    float balance;
-} Account;
-
-/* Accounts and the transaction log are shared by all client threads. */
-static Account accounts[LEGACY_MAX_ACCOUNTS];
-static int numAccounts = 0;
+/* Hold this across each load, edit, and save so clients never overwrite
+   one another's account changes. */
 static pthread_mutex_t accountsMutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t fileMutex = PTHREAD_MUTEX_INITIALIZER;
-static int allowUserUpdates = 0;
 
 /* The existing client protocol sends each account, command, and response
    as a zero-padded 256-byte message. TCP may split a message across reads. */
@@ -85,8 +76,14 @@ int saveUserToFile(const Account_data *user)
         pthread_mutex_unlock(&fileMutex);
         return -1;
     }
-    FILE *output = fopen("users.txt.tmp", "w");
+    char temporary[] = "users.txt.tmp.XXXXXX";
+    int fd = mkstemp(temporary);
+    FILE *output = fd < 0 ? NULL : fdopen(fd, "w");
     if (!output) {
+        if (fd >= 0) {
+            close(fd);
+            unlink(temporary);
+        }
         if (input) fclose(input);
         pthread_mutex_unlock(&fileMutex);
         return -1;
@@ -128,15 +125,15 @@ int saveUserToFile(const Account_data *user)
         fputs("END\n", output);
         if (ferror(output)) error = 1;
     }
+    if (!error && (fflush(output) != 0 || fsync(fd) != 0)) error = 1;
     if (fclose(output) != 0) error = 1;
-    if (!error && rename("users.txt.tmp", "users.txt") != 0) error = 1;
-    if (error) remove("users.txt.tmp");
+    if (!error && rename(temporary, "users.txt") != 0) error = 1;
+    if (error) unlink(temporary);
     pthread_mutex_unlock(&fileMutex);
     return error ? -1 : 0;
 }
 
-/* Only call this for records created by loadUserFromFile or by the server's
-   receive function; those records contain allocated copies of their strings. */
+/* Server records own their strings. */
 void freeLoadedUser(Account_data *user)
 {
     free(user->username[0]);
@@ -218,178 +215,381 @@ int loadUserFromFile(const char *username, Account_data *user)
     return result;
 }
 
-static int receiveNumber(int client, int max, int *result)
+typedef struct {
+    char status[MAX];
+    int count;
+    char rows[HISTORY_ROWS][MAX];
+} Reply;
+
+static int validUsername(const char *name)
 {
-    char line[MAX], *end;
-    if (receiveMessage(client, line) <= 0 || !line[0]) return -1;
+    return name && name[0] && strlen(name) <= MAX_USERNAME &&
+           strspn(name, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == strlen(name);
+}
+
+static int validAccountName(const char *name)
+{
+    if (!name || !name[0] || strlen(name) > MAX_ACCOUNT_NAME || name[0] == ' ' ||
+        name[strlen(name) - 1] == ' ') return 0;
+    for (size_t i = 0; name[i]; i++) {
+        if (name[i] < ' ' || name[i] > '~' || name[i] == ',') return 0;
+    }
+    return 1;
+}
+
+/* The file uses integer cents. The client enters amounts like 12 or 12.34. */
+static int readCents(const char *text, long long *cents)
+{
+    if (!text || !text[0] || strspn(text, "0123456789") != strlen(text)) return -1;
     errno = 0;
-    long value = strtol(line, &end, 10);
-    if (errno || *end || value < 0 || value > max) return -1;
-    *result = (int)value;
+    *cents = strtoll(text, NULL, 10);
+    return errno ? -1 : 0;
+}
+
+static int readAmount(const char *text, long long *amount)
+{
+    if (!text || !isdigit((unsigned char)text[0])) return -1;
+    size_t digits = strspn(text, "0123456789");
+    const char *fraction = text + digits;
+    int cents = 0;
+    if (*fraction == '.') {
+        fraction++;
+        size_t length = strlen(fraction);
+        if (length < 1 || length > 2 || strspn(fraction, "0123456789") != length) return -1;
+        cents = (fraction[0] - '0') * 10;
+        if (length == 2) cents += fraction[1] - '0';
+    } else if (*fraction) {
+        return -1;
+    }
+
+    errno = 0;
+    long long dollars = strtoll(text, NULL, 10);
+    if (errno || dollars > (LLONG_MAX - cents) / 100) return -1;
+    *amount = dollars * 100 + cents;
+    return *amount > 0 ? 0 : -1;
+}
+
+static void formatMoney(char text[32], long long cents)
+{
+    snprintf(text, 32, "$%lld.%02lld", cents / 100, cents % 100);
+}
+
+/* Account IDs are the one-based positions in a user's file record. */
+static int readAccountId(const char *text, const Account_data *user)
+{
+    long long id;
+    if (readCents(text, &id) < 0 || id < 1 || id > user->account_count) return -1;
+    return (int)id - 1;
+}
+
+static int addAccount(Account_data *user, const char *name)
+{
+    int index = user->account_count;
+    char *accountName = strdup(name);
+    char *balance = strdup("0");
+    if (!accountName || !balance) {
+        free(accountName);
+        free(balance);
+        return -1;
+    }
+    user->accounts[index][0] = accountName;
+    user->accounts[index][1] = balance;
+    user->account_count++;
     return 0;
 }
 
-static int receiveString(int client, char **field)
+static void authenticate(const char *command, const char *name, const char *password,
+                         char session[MAX_USERNAME + 1], Reply *reply)
 {
-    char message[MAX];
-    if (receiveMessage(client, message) <= 0 || !validField(message)) return -1;
-    *field = strdup(message);
-    return *field ? 0 : -1;
-}
-
-/* Read one complete user record sent by updateServer().
-   Return -1 on protocol errors; the caller then closes the connection. */
-static int receiveAccountUpdate(int client)
-{
-    Account_data data = {0};
-    int result = -1;
-    if (receiveString(client, &data.username[0]) < 0 ||
-        receiveString(client, &data.password[0]) < 0 ||
-        receiveNumber(client, MAX_ACCOUNTS, &data.account_count) < 0) goto done;
-    for (int i = 0; i < data.account_count; i++) {
-        int count;
-        if (receiveString(client, &data.accounts[i][0]) < 0 ||
-            receiveString(client, &data.accounts[i][1]) < 0 ||
-            receiveNumber(client, MAX_TRNASACTION_HISTORY, &count) < 0) goto done;
-        for (int j = 0; j < count; j++) {
-            int index;
-            if (receiveNumber(client, MAX_TRNASACTION_HISTORY - 1, &index) < 0 ||
-                data.transactions[i][index] || receiveString(client, &data.transactions[i][index]) < 0) goto done;
-        }
-    }
-    char response[MAX] = {0};
-    if (!allowUserUpdates)
-        snprintf(response, sizeof(response), "USER_UPDATE_DISABLED");
-    else
-        snprintf(response, sizeof(response), "%s", saveUserToFile(&data) == 0 ? "USER_UPDATE_OK" : "USER_UPDATE_FAILED");
-    result = sendMessage(client, response);
-done:
-    freeLoadedUser(&data);
-    return result;
-}
-
-/* Called with accountsMutex held. The fixed array keeps account pointers valid. */
-static Account *setAccountNumber(const char *accountnumber)
-{
-    int number = atoi(accountnumber);
-    for (int i = 0; i < numAccounts; i++) {
-        if (accounts[i].accountNumber == number) return &accounts[i];
-    }
-    if (numAccounts == LEGACY_MAX_ACCOUNTS) return NULL;
-    accounts[numAccounts].accountNumber = number;
-    accounts[numAccounts].balance = DEFAULT_BALANCE;
-    return &accounts[numAccounts++];
-}
-
-/* Called with accountsMutex held so log entries match the balance updates. */
-static void logTransaction(const Account *account, const char *action, int amount)
-{
-    time_t now = time(NULL);
-    struct tm timeInfo;
-    char timestamp[50];
-    localtime_r(&now, &timeInfo);
-    strftime(timestamp, sizeof(timestamp), "%a %b %e %H:%M:%S %Y", &timeInfo);
-    printf("%s\n - Account: %d - %s of $%.2f successful. New balance: $%.2f\n",
-           timestamp, account->accountNumber, action, (double)amount, account->balance);
-    FILE *file = fopen("transaction_log.txt", "a");
-    if (file == NULL) {
-        perror("transaction_log.txt");
+    if (!validUsername(name) || !password || !password[0] ||
+        strlen(password) > MAX_PASSWORD || strpbrk(password, "\r\n")) {
+        strcpy(reply->status, "ERR Enter a valid username and password.");
         return;
     }
-    fprintf(file, "%s\n - Account: %d - %s of $%.2f successful. New balance: $%.2f\n",
-            timestamp, account->accountNumber, action, (double)amount, account->balance);
-    fclose(file);
+
+    int registering = strcmp(command, "REGISTER") == 0;
+    struct crypt_data cryptState = {0};
+    char *hash = NULL;
+    if (registering) {
+        char salt[CRYPT_GENSALT_OUTPUT_SIZE];
+        if (crypt_gensalt_rn("$y$", 0, NULL, 0, salt, sizeof(salt)))
+            hash = crypt_r(password, salt, &cryptState);
+        if (!hash || hash[0] != '$') {
+            strcpy(reply->status, "ERR Could not hash password.");
+            return;
+        }
+    }
+
+    Account_data user = {0};
+    pthread_mutex_lock(&accountsMutex);
+    int result = loadUserFromFile(name, &user);
+    if (result < 0) {
+        strcpy(reply->status, "ERR Could not read user records.");
+    } else if (registering && result == 1) {
+        strcpy(reply->status, "ERR That username already exists.");
+    } else if (registering) {
+        user.username[0] = strdup(name);
+        user.password[0] = strdup(hash);
+        if (!user.username[0] || !user.password[0] ||
+            addAccount(&user, "checking") < 0 || addAccount(&user, "savings") < 0 ||
+            saveUserToFile(&user) < 0) {
+            strcpy(reply->status, "ERR Could not save the new user.");
+        } else {
+            strcpy(session, name);
+            strcpy(reply->status, "OK User created.");
+        }
+    }
+    pthread_mutex_unlock(&accountsMutex);
+
+    if (!registering && result >= 0) {
+        hash = result == 1 && user.password[0][0] == '$'
+             ? crypt_r(password, user.password[0], &cryptState) : NULL;
+        if (hash && strcmp(hash, user.password[0]) == 0) {
+            strcpy(session, name);
+            strcpy(reply->status, "OK Signed in.");
+        } else {
+            strcpy(reply->status, "ERR Incorrect username or password.");
+        }
+    }
+    freeLoadedUser(&user);
+}
+
+static int setBalance(Account_data *user, int account, long long amount)
+{
+    char text[32];
+    snprintf(text, sizeof(text), "%lld", amount);
+    char *copy = strdup(text);
+    if (!copy) return -1;
+    free(user->accounts[account][1]);
+    user->accounts[account][1] = copy;
+    return 0;
+}
+
+static int appendHistory(Account_data *user, int account, const char *action,
+                         long long amount, long long balance)
+{
+    time_t now = time(NULL);
+    struct tm local;
+    char timeText[32], amountText[32], balanceText[32], entry[MAX];
+    if (!localtime_r(&now, &local) ||
+        !strftime(timeText, sizeof(timeText), "%Y-%m-%d %H:%M", &local)) return -1;
+    formatMoney(amountText, amount);
+    formatMoney(balanceText, balance);
+    snprintf(entry, sizeof(entry), "%s | %s %s | Balance %s", timeText, action, amountText, balanceText);
+    char *copy = strdup(entry);
+    if (!copy) return -1;
+
+    char **history = user->transactions[account];
+    int index = 0;
+    for (int i = 0; i < MAX_TRNASACTION_HISTORY; i++) {
+        if (history[i]) history[index++] = history[i];
+    }
+    for (int i = index; i < MAX_TRNASACTION_HISTORY; i++) history[i] = NULL;
+    if (index == MAX_TRNASACTION_HISTORY) {
+        free(history[0]);
+        index--;
+        memmove(history, history + 1, index * sizeof(*history));
+    }
+    history[index] = copy;
+    return 0;
+}
+
+static void applyTransaction(Account_data *user, const char *command, int source,
+                             int destination, const char *amountText, Reply *reply)
+{
+    long long amount, balance, destinationBalance = 0;
+    int depositing = strcmp(command, "DEPOSIT") == 0;
+    if (readAmount(amountText, &amount) < 0) {
+        strcpy(reply->status, "ERR Enter a positive amount with up to two decimal places.");
+        return;
+    }
+    if (readCents(user->accounts[source][1], &balance) < 0 ||
+        (destination >= 0 && readCents(user->accounts[destination][1], &destinationBalance) < 0)) {
+        strcpy(reply->status, "ERR Invalid saved balance.");
+        return;
+    }
+    if (!depositing && amount > balance) {
+        strcpy(reply->status, "ERR Insufficient funds.");
+        return;
+    }
+    if ((depositing && amount > LLONG_MAX - balance) ||
+        (destination >= 0 && amount > LLONG_MAX - destinationBalance)) {
+        strcpy(reply->status, "ERR Balance limit exceeded.");
+        return;
+    }
+
+    balance = depositing ? balance + amount : balance - amount;
+    const char *action = depositing ? "Deposit" : (destination >= 0 ? "Transfer out" : "Withdrawal");
+    /* These edits are made on a disposable record. The file only changes
+       once we can save both balances and both history entries together. */
+    if (setBalance(user, source, balance) < 0 ||
+        appendHistory(user, source, action, amount, balance) < 0 ||
+        (destination >= 0 &&
+         (setBalance(user, destination, destinationBalance + amount) < 0 ||
+          appendHistory(user, destination, "Transfer in", amount, destinationBalance + amount) < 0)) ||
+        saveUserToFile(user) < 0) {
+        strcpy(reply->status, "ERR Could not save transaction.");
+        return;
+    }
+    char money[32];
+    formatMoney(money, balance);
+    snprintf(reply->status, MAX, "OK %s", money);
+}
+
+static void handleBankRequest(Account_data *user, const char *command, char *args, Reply *reply)
+{
+    if (strcmp(command, "LIST") == 0) {
+        for (int i = 0; i < user->account_count; i++) {
+            long long balance;
+            if (readCents(user->accounts[i][1], &balance) < 0) {
+                strcpy(reply->status, "ERR Invalid saved balance.");
+                return;
+            }
+            char money[32];
+            formatMoney(money, balance);
+            snprintf(reply->rows[i], MAX, "%.200s : %s", user->accounts[i][0], money);
+        }
+        reply->count = user->account_count;
+        snprintf(reply->status, MAX, "OK %d", reply->count);
+        return;
+    }
+    if (strcmp(command, "CREATE") == 0) {
+        if (!validAccountName(args)) {
+            strcpy(reply->status, "ERR Enter a name of up to 32 characters without commas.");
+            return;
+        }
+        for (int i = 0; i < user->account_count; i++) {
+            if (strcmp(user->accounts[i][0], args) == 0) {
+                strcpy(reply->status, "ERR That account name already exists.");
+                return;
+            }
+        }
+        if (user->account_count >= MAX_ACCOUNTS)
+            strcpy(reply->status, "ERR Account limit reached.");
+        else if (addAccount(user, args) < 0 || saveUserToFile(user) < 0)
+            strcpy(reply->status, "ERR Could not save the account.");
+        else
+            strcpy(reply->status, "OK Account created.");
+        return;
+    }
+
+    char *save = NULL;
+    int source = readAccountId(strtok_r(args, " ", &save), user);
+    if (source < 0) {
+        strcpy(reply->status, "ERR Account not found.");
+        return;
+    }
+    if (strcmp(command, "BALANCE") == 0) {
+        long long balance;
+        if (readCents(user->accounts[source][1], &balance) == 0) {
+            char money[32];
+            formatMoney(money, balance);
+            snprintf(reply->status, MAX, "OK %s", money);
+        } else {
+            strcpy(reply->status, "ERR Invalid saved balance.");
+        }
+    } else if (strcmp(command, "HISTORY") == 0) {
+        for (int i = MAX_TRNASACTION_HISTORY - 1; i >= 0 && reply->count < HISTORY_ROWS; i--) {
+            const char *entry = user->transactions[source][i];
+            if (entry) snprintf(reply->rows[reply->count++], MAX, "%s", entry);
+        }
+        snprintf(reply->status, MAX, "OK %d", reply->count);
+    } else if (strcmp(command, "TRANSFER") == 0 || strcmp(command, "DEPOSIT") == 0 ||
+               strcmp(command, "WITHDRAW") == 0) {
+        int destination = -1;
+        if (strcmp(command, "TRANSFER") == 0) {
+            destination = readAccountId(strtok_r(NULL, " ", &save), user);
+            if (destination < 0 || destination == source) {
+                strcpy(reply->status, "ERR Choose a different account.");
+                return;
+            }
+        }
+        char *amount = strtok_r(NULL, " ", &save);
+        if (strtok_r(NULL, " ", &save)) {
+            strcpy(reply->status, "ERR Invalid transaction request.");
+            return;
+        }
+        applyTransaction(user, command, source, destination, amount, reply);
+    } else {
+        strcpy(reply->status, "ERR Invalid command.");
+    }
 }
 
 static void *serveClient(void *argument)
 {
     int client = *(int *)argument;
     free(argument);
+    char session[MAX_USERNAME + 1] = {0};
     char message[MAX];
-    char response[MAX];
-
-    if (receiveMessage(client, message) <= 0) {
-        close(client);
-        return NULL;
-    }
-
-    pthread_mutex_lock(&accountsMutex);
-    Account *account = setAccountNumber(message);
-    pthread_mutex_unlock(&accountsMutex);
-    if (account == NULL) {
-        memset(response, 0, sizeof(response));
-        snprintf(response, sizeof(response), "Server Response: Failed to set account number. Maximum accounts reached.\n");
-        sendMessage(client, response);
-        close(client);
-        return NULL;
-    }
 
     while (receiveMessage(client, message) > 0) {
-        if (strcmp(message, "saveuser") == 0) {
-            if (receiveAccountUpdate(client) < 0) break;
-            continue;
-        }
-        char *save = NULL;
-        char *command = strtok_r(message, " ", &save);
-        char *amountText = strtok_r(NULL, " ", &save);
-        int amount = amountText != NULL ? atoi(amountText) : 0;
-        memset(response, 0, sizeof(response));
-
-        if (command == NULL) {
-            snprintf(response, sizeof(response), "Server Response: Invalid command\n");
-        } else if (amount < 0) {
-            snprintf(response, sizeof(response), "Server Response: Invalid amount\n");
-        } else if (strcmp(command, "exit") == 0) {
-            break; /* Only this client exits; the listening server keeps running. */
+        char *args = NULL;
+        char *command = strtok_r(message, " ", &args);
+        Reply reply = {0};
+        if (!command) {
+            strcpy(reply.status, "ERR Invalid command.");
+        } else if (strcmp(command, "EXIT") == 0) {
+            break;
+        } else if (strcmp(command, "LOGIN") == 0 || strcmp(command, "REGISTER") == 0) {
+            session[0] = '\0';
+            char *password = NULL;
+            char *name = strtok_r(args, " ", &password);
+            authenticate(command, name, password, session, &reply);
+            explicit_bzero(message, sizeof(message));
+        } else if (!session[0]) {
+            strcpy(reply.status, "ERR Sign in first.");
         } else {
-            /* Hold the lock over the entire transaction, including its log. */
+            Account_data user = {0};
             pthread_mutex_lock(&accountsMutex);
-            if (strcmp(command, "withdraw") == 0) {
-                if (amount > account->balance) {
-                    snprintf(response, sizeof(response), "Server Response: Insufficient funds\n");
-                } else {
-                    account->balance -= amount;
-                    snprintf(response, sizeof(response), "Server Response: Withdrawal of %d successful. New balance: %f\n", amount, account->balance);
-                    logTransaction(account, command, amount);
-                }
-            } else if (strcmp(command, "deposit") == 0) {
-                account->balance += amount;
-                snprintf(response, sizeof(response), "Server Response: Deposit of %d successful. New balance: %f\n", amount, account->balance);
-                logTransaction(account, command, amount);
-            } else if (strcmp(command, "balance") == 0) {
-                snprintf(response, sizeof(response), "Server Response: Your balance is: %f\n", account->balance);
-            } else {
-                snprintf(response, sizeof(response), "Server Response: Invalid command\n");
-            }
+            if (loadUserFromFile(session, &user) == 1)
+                handleBankRequest(&user, command, args, &reply);
+            else
+                strcpy(reply.status, "ERR Could not load your accounts.");
             pthread_mutex_unlock(&accountsMutex);
+            freeLoadedUser(&user);
         }
-        if (sendMessage(client, response) < 0) break;
+        /* Do not hold the account mutex while waiting on a network client. */
+        if (sendMessage(client, reply.status) < 0) break;
+        for (int i = 0; i < reply.count; i++) {
+            if (sendMessage(client, reply.rows[i]) < 0) goto disconnected;
+        }
     }
-
+disconnected:
     close(client);
-    printf("Client disconnected\n");
     return NULL;
 }
 
-int main(void)
+
+int main(int argc, char **argv)
 {
-    const char *updates = getenv("LAB15_ALLOW_UNAUTHENTICATED_UPDATES");
-    allowUserUpdates = updates && strcmp(updates, "1") == 0;
+    const char *ip = argc > 1 ? argv[1] : "127.0.0.1";
+    long long port = SERVER_PORT;
+    struct sockaddr_in address = {0};
+    if (argc > 3 || inet_pton(AF_INET, ip, &address.sin_addr) != 1 ||
+        (argc == 3 && (readCents(argv[2], &port) < 0 || port > 65535))) {
+        fprintf(stderr, "Usage: %s [bind-ipv4 [port]]\n", argv[0]);
+        return 1;
+    }
     int listener = socket(AF_INET, SOCK_STREAM, 0);
     if (listener < 0) { perror("socket"); return 1; }
     int reuse = 1;
     setsockopt(listener, SOL_SOCKET, SO_REUSEADDR, &reuse, sizeof(reuse));
-    struct sockaddr_in address = {0};
     address.sin_family = AF_INET;
-    address.sin_addr.s_addr = htonl(INADDR_ANY);
-    address.sin_port = htons(SERVER_PORT);
+    address.sin_port = htons((unsigned short)port);
     if (bind(listener, (struct sockaddr *)&address, sizeof(address)) < 0 ||
         listen(listener, 5) < 0) {
         perror("server setup");
         close(listener);
         return 1;
     }
-    printf("Server listening on port %d\n", SERVER_PORT);
+    socklen_t addressLength = sizeof(address);
+    if (getsockname(listener, (struct sockaddr *)&address, &addressLength) < 0) {
+        perror("getsockname");
+        close(listener);
+        return 1;
+    }
+    printf("Server listening on %s:%u\n", ip, (unsigned)ntohs(address.sin_port));
+    fflush(stdout);
 
     for (;;) {
         struct sockaddr_in clientAddress;

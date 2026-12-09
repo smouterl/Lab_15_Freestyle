@@ -4,6 +4,11 @@
 #define MAX 256
 #define MAX_ACCOUNTS 10
 #define MAX_TRNASACTION_HISTORY 256
+#define SERVER_PORT 1234
+#define MAX_USERNAME 32
+#define MAX_ACCOUNT_NAME 32
+#define MAX_PASSWORD 64
+#define HISTORY_ROWS 12
 
 typedef struct {
     char *username[MAX];
@@ -12,10 +17,6 @@ typedef struct {
     char *transactions[MAX_ACCOUNTS][MAX_TRNASACTION_HISTORY];
     int account_count;
 } Account_data;
-
-/* Client functions. Strings remain owned by the caller. */
-int updateLocalBalance(Account_data *user, int account, char *newBalance);
-int updateServer(int socketFd, const Account_data *user);
 
 /* Server functions. Free the strings returned by loadUserFromFile. */
 int saveUserToFile(const Account_data *user);
