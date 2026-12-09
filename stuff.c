@@ -45,21 +45,34 @@ static int log_transaction(const char *account_name, const char *action,
     struct tm *local = localtime(&now);
     char timestamp[32];
     if (local == NULL || strftime(timestamp, sizeof(timestamp),
-                                  "%a %b %e %H:%M:%S %Y\n", local) == 0) {
+                                  "%a %b %e %H:%M:%S %Y", local) == 0) {
         return -1;
     }
 
     FILE *log = fopen("transaction_log.txt", "a");
     if (log == NULL) return -1;
 
-    int failed = fprintf(log, "%s\n - Account: %s - %s of $%.2f successful. New balance: $%s\n",
-                         timestamp, account_name, action, amount, new_balance) < 0;
+    long end = -1;
+    if (fseek(log, 0, SEEK_END) == 0) end = ftell(log);
+    const char *format = "%s%s\n - Account: %s - %s of $%.2f successful. New balance: $%s\n";
+    int failed = end < 0 ||
+                 fprintf(log, format, end > 0 ? "\n" : "", timestamp,
+                         account_name, action, amount, new_balance) < 0;
     if (other_account != NULL && !failed) {
-        failed = fprintf(log, "%s\n - Account: %s - %s of $%.2f successful. New balance: $%s\n",
-                         timestamp, other_account, other_action, amount, other_balance) < 0;
+        failed = fprintf(log, format, "\n", timestamp,
+                         other_account, other_action, amount, other_balance) < 0;
     }
     if (fclose(log) == EOF) failed = 1;
     return failed ? -1 : 0;
+}
+
+/* Older logs can also have a blank line between the timestamp and details. */
+static int read_log_line(FILE *log, char *line, int size) {
+    while (fgets(line, size, log) != NULL) {
+        line[strcspn(line, "\r\n")] = '\0';
+        if (line[0] != '\0') return 1;
+    }
+    return 0;
 }
 
 /* Read the latest entries for the highlighted account from the log file. */
@@ -72,7 +85,8 @@ static void display_transaction_history(const char *account_name) {
     if (width < 10 || rows < 7) return;
 
     mvaddnstr(1, x, "Transaction History", width);
-    int capacity = (rows - 4) / 3;
+    const int rows_per_entry = 4;  /* Timestamp, details, balance, blank line. */
+    int capacity = (rows - 3) / rows_per_entry;
     if (capacity < 1) return;
 
     typedef struct {
@@ -97,8 +111,8 @@ static void display_transaction_history(const char *account_name) {
     snprintf(prefix, sizeof(prefix), " - Account: %s - ", account_name);
     size_t prefix_len = strlen(prefix);
     int count = 0;
-    while (fgets(timestamp, sizeof(timestamp), log) != NULL &&
-           fgets(line, sizeof(line), log) != NULL) {
+    while (read_log_line(log, timestamp, sizeof(timestamp)) &&
+           read_log_line(log, line, sizeof(line))) {
         if (strncmp(line, prefix, prefix_len) != 0) continue;
         const char *details = line + prefix_len;
         /* Match known actions so account names that share a prefix don't overlap. */
@@ -107,8 +121,6 @@ static void display_transaction_history(const char *account_name) {
             strncmp(details, "transfer to ", 12) != 0 &&
             strncmp(details, "transfer from ", 14) != 0) continue;
         int slot = count % capacity;
-        timestamp[strcspn(timestamp, "\r\n")] = '\0';
-        line[strcspn(line, "\r\n")] = '\0';
         snprintf(entries[slot].timestamp, sizeof(entries[slot].timestamp), "%s", timestamp);
         snprintf(entries[slot].details, sizeof(entries[slot].details), "%s", details);
         count++;
@@ -124,7 +136,7 @@ static void display_transaction_history(const char *account_name) {
         int shown = count < capacity ? count : capacity;
         for (int i = 0; i < shown; i++) {
             int slot = (count - 1 - i) % capacity;
-            int row = 3 + i * 3;
+            int row = 3 + i * rows_per_entry;
             char *balance = strstr(entries[slot].details, " successful. New balance: $");
             if (balance != NULL) {
                 *balance = '\0';
