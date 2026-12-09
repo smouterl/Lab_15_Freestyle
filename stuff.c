@@ -37,8 +37,8 @@ int main() {
     curs_set(0);
 
     Account_data account;
-    account.username[MAX] = "admin";
-    account.password[MAX] = "1234";
+    *account.username = "admin";
+    *account.password = "1234";
     account.accounts[0][0] = "checking";
     account.accounts[0][1] = "1000.00";
     account.accounts[1][0] = "savings";
