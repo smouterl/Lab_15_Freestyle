@@ -1,3 +1,4 @@
+// gcc stuff.c -o stuff -lncurses
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +11,7 @@
 #include <unistd.h>
 #include <ncurses.h>
 #include <errno.h>
+#include <math.h>
 
 #define MAX 256
 #define MAX_ACCOUNTS 10
@@ -507,7 +509,7 @@ void account_menu(Account_data *account, int account_num) {
                     }
                 } else if (highlight == 2) {
                     // TODO: implement transfer functionality 
-                    transferMoney(&account, account_num)
+                    transferMoney(account, account_num);
                 } else {
                     return;
                 }
