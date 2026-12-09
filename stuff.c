@@ -128,7 +128,13 @@ int main() {
         } else {
             attroff(A_REVERSE);
         }
-        mvprintw(account.account_count+accounts_offset, 2, "Exit");
+        mvprintw(account.account_count+accounts_offset, 2, "New account");
+        if(highlight == account.account_count+1){
+            attron(A_REVERSE);
+        } else {
+            attroff(A_REVERSE);
+        }
+        mvprintw(account.account_count+accounts_offset+1, 2, "Exit");
         
         attroff(A_REVERSE);
         mvprintw(account.account_count+5, 2, "Use Up/Down arrows and press Enter.");
@@ -156,16 +162,18 @@ int main() {
                 running = 0;
                 break;
             case KEY_UP:
-                highlight = (highlight - 1 + account.account_count + 1) % (account.account_count + 1);
+                highlight = (highlight - 1 + account.account_count + 2) % (account.account_count + 2);
                 break;
             case KEY_DOWN:
-                highlight = (highlight + 1) % (account.account_count+1);
+                highlight = (highlight + 1) % (account.account_count+2);
                 break;
             case '\n':
             case '\r':
             case KEY_ENTER:
                 if (highlight < account.account_count) {
                     account_menu(&account, highlight);
+                } else if(highlight == account.account_count){
+                    //call function
                 } else {
                     running = 0;
                 }
