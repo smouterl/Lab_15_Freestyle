@@ -11,11 +11,11 @@
 #include <unistd.h>
 #include <ncurses.h>
 #include <errno.h>
-#include <math.h>
 
 #define MAX 256
 #define MAX_ACCOUNTS 10
 #define MAX_TRNASACTION_HISTORY 256
+#define BALANCE_SIZE 64
 
 typedef struct {
     char *username[MAX];
@@ -28,10 +28,18 @@ typedef struct {
 
 void account_menu(Account_data *account, int account_num);
 int login_screen(char *logged_in_user, int max_user_len);
-void get_masked_password(WINDOW *win, int y, int x, char *buf, int max_len);
+int get_masked_password(WINDOW *win, int y, int x, char *buf, int max_len);
 int resize_accounts(Account_data *account);
 void x_lineDrawer(int x);
 void y_lineDrawer(int y);
+
+static void free_account_data(Account_data *account) {
+    for (int i = 0; i < account->account_count; i++) {
+        free(account->accounts[i][1]);
+    }
+    free(account->accounts);
+    free(account->transactions);
+}
 
 int main() {
 
@@ -46,8 +54,7 @@ int main() {
                               sizeof(*account.transactions));
 
     if (account.accounts == NULL || account.transactions == NULL) {
-        free(account.accounts);
-        free(account.transactions);
+        free_account_data(&account);
         fprintf(stderr, "Could not allocate account data.\n");
         return 1;
     }
@@ -55,10 +62,19 @@ int main() {
     *account.username = "admin";
     *account.password = "1234";
     account.accounts[0][0] = "checking";
-    account.accounts[0][1] = "1000.00";
     account.accounts[1][0] = "savings";
-    account.accounts[1][1] = "2000.00";
     account.account_count = 2;
+    const char *starting_balances[] = {"1000.00", "2000.00"};
+    /* Each balance points to a writable buffer owned by this account. */
+    for (int i = 0; i < account.account_count; i++) {
+        account.accounts[i][1] = malloc(BALANCE_SIZE);
+        if (account.accounts[i][1] == NULL) {
+            free_account_data(&account);
+            fprintf(stderr, "Could not allocate account balance.\n");
+            return 1;
+        }
+        strcpy(account.accounts[i][1], starting_balances[i]);
+    }
     
     account.transactions[0][0] = "deposit";
     account.transactions[0][1] = "100.00";
@@ -80,17 +96,17 @@ int main() {
     char username_input[50];
     if (!login_screen(username_input, sizeof(username_input))) {
         endwin();
-        free(account.accounts);
-        free(account.transactions);
+        free_account_data(&account);
         return 1;
     }
 
     int highlight = 0;
     int ch;
+    int running = 1;
 
     // *********************************************************************
 
-    while (1) {
+    while (running) {
         clear();
         attroff(A_REVERSE);
         mvprintw(0, 2, "User: %s", username_input);
@@ -136,6 +152,9 @@ int main() {
 
         ch = getch();
         switch (ch) {
+            case ERR:
+                running = 0;
+                break;
             case KEY_UP:
                 highlight = (highlight - 1 + account.account_count + 1) % (account.account_count + 1);
                 break;
@@ -145,28 +164,22 @@ int main() {
             case '\n':
             case '\r':
             case KEY_ENTER:
-                account_menu(&account, highlight);
-            break;
-            /*
                 if (highlight < account.account_count) {
-                    account_menu(account.accounts[highlight][0], atof(account.accounts[highlight][1]));
+                    account_menu(&account, highlight);
                 } else {
-                    endwin();
-                    free(account.accounts);
-                    free(account.transactions);
-                    return 0;
+                    running = 0;
                 }
                 break;
-                */
         }
     }
 
     endwin();
+    free_account_data(&account);
     return 0;
 }
 // *****************************************************************************
 // Reads a password character-by-character and displays '*' masks
-void get_masked_password(WINDOW *win, int y, int x, char *buf, int max_len) {
+int get_masked_password(WINDOW *win, int y, int x, char *buf, int max_len) {
     int i = 0;
     int ch;
     noecho();
@@ -174,7 +187,7 @@ void get_masked_password(WINDOW *win, int y, int x, char *buf, int max_len) {
 
     while (1) {
         ch = wgetch(win);
-        if (ch == '\n' || ch == '\r' || ch == KEY_ENTER) {
+        if (ch == ERR || ch == '\n' || ch == '\r' || ch == KEY_ENTER) {
             break;
         } else if (ch == KEY_BACKSPACE || ch == 127 || ch == '\b') {
             if (i > 0) {
@@ -191,6 +204,7 @@ void get_masked_password(WINDOW *win, int y, int x, char *buf, int max_len) {
     }
     buf[i] = '\0';
     curs_set(0);
+    return ch == ERR ? ERR : OK;
 }
 // *****************************************************************************
 int resize_accounts(Account_data *account) {
@@ -281,14 +295,14 @@ int login_screen(char *logged_in_user, int max_user_len) {
         if (input_result == ERR) break;
         wmove(win, 5, 13);
         wrefresh(win);
-        get_masked_password(win, 5, 13, password, sizeof(password));
+        if (get_masked_password(win, 5, 13, password, sizeof(password)) == ERR) break;
 
         if (logged_in_user[0] == '\0' || password[0] == '\0' ||
             strpbrk(logged_in_user, " \t\r\n") || strpbrk(password, " \t\r\n")) {
             mvwprintw(win, 7, 3, "Enter a username and password without spaces.");
             mvwprintw(win, 9, 3, "Press any key to try again.");
             wrefresh(win);
-            wgetch(win);
+            if (wgetch(win) == ERR) break;
             continue;
         }
 
@@ -316,18 +330,19 @@ int login_screen(char *logged_in_user, int max_user_len) {
         if (found) {
             mvwprintw(win, 7, 3, "Incorrect password. Press any key to try again.");
             wrefresh(win);
-            wgetch(win);
+            if (wgetch(win) == ERR) break;
             continue;
         }
 
         mvwprintw(win, 7, 3, "Username not found. Create an account? (y/n): ");
         wrefresh(win);
         int choice = wgetch(win);
+        if (choice == ERR) break;
         if (choice != 'y' && choice != 'Y') {
             mvwprintw(win, 9, 3, "Press any key to try again, or q to exit.");
             wrefresh(win);
             choice = wgetch(win);
-            if (choice == 'q' || choice == 'Q') break;
+            if (choice == ERR || choice == 'q' || choice == 'Q') break;
             continue;
         }
         /* a+ writes always append; positioning also switches from reading to writing. */
@@ -356,32 +371,46 @@ double prompt_amount(const char *label) {
 
     int box_h = 5;
     int box_w = 42;
+    if (max_y < box_h || max_x < box_w) return 0;
     int start_y = (max_y - box_h) / 2;
     int start_x = (max_x - box_w) / 2;
 
     WINDOW *popup = newwin(box_h, box_w, start_y, start_x);
+    if (popup == NULL) return 0;
     box(popup, 0, 0);
-    mvwprintw(popup, 2, 2, "%s", label);
+    mvwprintw(popup, 1, 2, "%s", label);
     wrefresh(popup);
 
     echo();
     curs_set(1);
 
-    char input[32];
-    mvwgetnstr(popup, 2, 2 + (int)strlen(label), input, sizeof(input) - 1);
+    char input[32] = {0};
+    int result = mvwgetnstr(popup, 2, 2, input, sizeof(input) - 1);
 
     noecho();
     curs_set(0);
     delwin(popup);
 
+    if (result == ERR || !input[0]) return 0;
+    const char *rest = input + strspn(input, "0123456789");
+    if (*rest == '.') {
+        rest++;
+        size_t decimals = strspn(rest, "0123456789");
+        if (decimals > 2) return 0;
+        rest += decimals;
+    }
+    if (*rest != '\0') return 0;
     return strtod(input, NULL);
 }
 // *****************************************************************************
 int transferMoney(Account_data *account, int currentAccount) {
     if (account == NULL || account->accounts == NULL ||
         currentAccount < 0 || currentAccount >= account->account_count ||
-        account->account_count < 2) {
+        account->account_count < 2 || account->account_count > account->account_capacity) {
         return -1;
+    }
+    for (int i = 0; i < account->account_count; i++) {
+        if (account->accounts[i][0] == NULL || account->accounts[i][1] == NULL) return -1;
     }
 
     /* Start on an account other than the current one. */
@@ -428,58 +457,28 @@ int transferMoney(Account_data *account, int currentAccount) {
             do {
                 destination = (destination + 1) % account->account_count;
             } while (destination == currentAccount);
-        } else if (ch == 27) {
+        } else if (ch == 27 || ch == ERR) {
             return 0; /* Cancelled */
         } else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER) {
             break;
         }
     }
 
-    if (account->accounts[currentAccount][1] == NULL ||
-        account->accounts[destination][1] == NULL) {
-        return -1;
-    }
-
-    /* Ask how much to transfer. */
-    char input[32] = {0};
-
     clear();
     mvprintw(2, 2, "Transfer to: %s",
              account->accounts[destination][0]);
-    mvprintw(4, 2, "Enter amount: ");
     refresh();
 
-    echo();
-    curs_set(1);
-    int inputResult = getnstr(input, sizeof(input) - 1);
-    noecho();
-    curs_set(0);
-
-    char *end;
-    double amount = strtod(input, &end);
-
-    /* Allow up to two digits after the decimal point. */
-    char *decimal = strchr(input, '.');
-    if (inputResult == ERR || end == input || *end != '\0' ||
-        !isfinite(amount) || amount <= 0 ||
-        (decimal != NULL && strlen(decimal + 1) > 2)) {
+    double amount = prompt_amount("Enter transfer amount: ");
+    if (amount <= 0) {
         mvprintw(6, 2, "Invalid amount. Press any key.");
         refresh();
         getch();
         return -1;
     }
 
-    double sourceBalance =
-        strtod(account->accounts[currentAccount][1], &end);
-    if (*end != '\0' || !isfinite(sourceBalance)) {
-        return -1;
-    }
-
-    double destinationBalance =
-        strtod(account->accounts[destination][1], &end);
-    if (*end != '\0' || !isfinite(destinationBalance)) {
-        return -1;
-    }
+    double sourceBalance = atof(account->accounts[currentAccount][1]);
+    double destinationBalance = atof(account->accounts[destination][1]);
 
     if (amount > sourceBalance) {
         mvprintw(6, 2, "Insufficient funds. Press any key.");
@@ -489,8 +488,8 @@ int transferMoney(Account_data *account, int currentAccount) {
     }
 
     /* Format the two new balances as strings. */
-    char newSource[64];
-    char newDestination[64];
+    char newSource[BALANCE_SIZE];
+    char newDestination[BALANCE_SIZE];
 
     int sourceLength = snprintf(newSource, sizeof(newSource), "%.2f",
                                 sourceBalance - amount);
@@ -503,20 +502,8 @@ int transferMoney(Account_data *account, int currentAccount) {
         return -1;
     }
 
-    char *sourceCopy = malloc(strlen(newSource) + 1);
-    char *destinationCopy = malloc(strlen(newDestination) + 1);
-
-    if (sourceCopy == NULL || destinationCopy == NULL) {
-        free(sourceCopy);
-        free(destinationCopy);
-        return -1;
-    }
-
-    strcpy(sourceCopy, newSource);
-    strcpy(destinationCopy, newDestination);
-
-    account->accounts[currentAccount][1] = sourceCopy;
-    account->accounts[destination][1] = destinationCopy;
+    strcpy(account->accounts[currentAccount][1], newSource);
+    strcpy(account->accounts[destination][1], newDestination);
 
     mvprintw(6, 2, "Transfer successful. Press any key.");
     refresh();
@@ -526,6 +513,12 @@ int transferMoney(Account_data *account, int currentAccount) {
 }
 // *****************************************************************************
 void account_menu(Account_data *account, int account_num) {
+    if (account == NULL || account->accounts == NULL || account_num < 0 ||
+        account_num >= account->account_count || account_num >= account->account_capacity ||
+        account->accounts[account_num][0] == NULL || account->accounts[account_num][1] == NULL) {
+        return;
+    }
+    char *balance = account->accounts[account_num][1];
     const char *actions[] = {
         "Deposit",
         "Withdraw",
@@ -540,7 +533,7 @@ void account_menu(Account_data *account, int account_num) {
     while (1) {
         clear();
         mvprintw(1, 2, "%s Account", account->accounts[account_num][0]);
-        mvprintw(3, 2, "Balance: $%s", account->accounts[account_num][1]);
+        mvprintw(3, 2, "Balance: $%s", balance);
         mvprintw(5, 2, "Select an action:");
 
         for (int i = 0; i < num_actions; i++) {
@@ -560,6 +553,8 @@ void account_menu(Account_data *account, int account_num) {
 
         ch = getch();
         switch (ch) {
+            case ERR:
+                return;
             case KEY_UP:
                 highlight = (highlight - 1 + num_actions) % num_actions;
                 break;
@@ -569,24 +564,30 @@ void account_menu(Account_data *account, int account_num) {
             case '\n':
             case '\r':
             case KEY_ENTER:
-                if (highlight == 0) {
-                    double amount = prompt_amount("Enter deposit amount: ");
-                    if (amount > 0) {                    
-                        snprintf(account->accounts[account_num][1], sizeof(account->accounts[account_num][1]), "%.2f", atof(account->accounts[account_num][1]) + amount);
-                        snprintf(status_msg, sizeof(status_msg), "Deposited $%.2f.", amount);
+                if (highlight == 0 || highlight == 1) {
+                    int withdrawing = highlight == 1;
+                    double amount = prompt_amount(withdrawing ? "Enter withdraw amount: "
+                                                               : "Enter deposit amount: ");
+                    double current_balance = atof(balance);
+                    if (amount <= 0) {
+                        snprintf(status_msg, sizeof(status_msg), "Enter a positive dollar amount.");
+                    } else if (withdrawing && amount > current_balance) {
+                        snprintf(status_msg, sizeof(status_msg), "Insufficient funds.");
                     } else {
-                        snprintf(status_msg, sizeof(status_msg), "Invalid deposit amount.");
-                    }
-                } else if (highlight == 1) {
-                    double amount = prompt_amount("Enter withdraw amount: ");
-                    if (amount > 0 && amount <= atof(account->accounts[account_num][1])) {
-                        snprintf(account->accounts[account_num][1], sizeof(account->accounts[account_num][1]), "%.2f", atof(account->accounts[account_num][1]) - amount);
-                        snprintf(status_msg, sizeof(status_msg), "Withdrew $%.2f.", amount);
-                    } else {
-                        snprintf(status_msg, sizeof(status_msg), "Invalid or insufficient funds.");
+                        double updated_balance = withdrawing ? current_balance - amount
+                                                             : current_balance + amount;
+                        char new_balance[BALANCE_SIZE];
+                        int length = snprintf(new_balance, sizeof(new_balance), "%.2f", updated_balance);
+                        if (length < 0 || length >= (int)sizeof(new_balance)) {
+                            snprintf(status_msg, sizeof(status_msg), "Balance is too large.");
+                        } else {
+                            strcpy(balance, new_balance);
+                            snprintf(status_msg, sizeof(status_msg), "%s $%.2f.",
+                                     withdrawing ? "Withdrew" : "Deposited", amount);
+                        }
                     }
                 } else if (highlight == 2) {
-                    // TODO: implement transfer functionality 
+                    status_msg[0] = '\0';
                     transferMoney(account, account_num);
                 } else {
                     return;
