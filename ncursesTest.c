@@ -80,6 +80,7 @@ int main() {
             attroff(A_REVERSE);
         }
 
+
         mvprintw(8, 2, "Use Up/Down arrows and press Enter.");
         refresh();
 
